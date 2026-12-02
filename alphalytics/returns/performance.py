@@ -10,7 +10,6 @@ from typing import Literal, Optional, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 from ._annualize import (
     DateLike, InsufficientHistoryError, _DAYS_PER_YEAR,
@@ -48,7 +47,6 @@ def _calendar_trailing_return(returns: pd.DataFrame, months: int) -> pd.Series:
     return ret.where(_covers_window(returns, start), np.nan)
 
 
-@renamed_arguments(rets="returns", n="periods")
 def trailing_return(returns: pd.DataFrame, periods: int) -> pd.Series:
     """
     Calculates the cumulative trailing return over the last ``periods`` rows.
@@ -69,7 +67,6 @@ def trailing_return(returns: pd.DataFrame, periods: int) -> pd.Series:
     return ret
 
 
-@renamed_arguments(rets="returns")
 def ytd_return(returns: pd.DataFrame) -> pd.Series:
     """
     Calculates YTD return using the calendar year of the last available date.
@@ -115,7 +112,6 @@ def _ends_year(date: pd.Timestamp, periods_per_year: int) -> bool:
     return days_left <= 365.25 / periods_per_year + _EDGE_SLACK_DAYS
 
 
-@renamed_arguments(rets="returns")
 def calendar_returns(returns: Union[pd.Series, pd.DataFrame], periods_per_year: int = None,
                      ytd_label: Optional[str] = None) -> Union[pd.Series, pd.DataFrame]:
     """
@@ -171,7 +167,6 @@ def calendar_returns(returns: Union[pd.Series, pd.DataFrame], periods_per_year: 
     return out
 
 
-@renamed_arguments(rets="returns")
 def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods") -> pd.Series:
     """
@@ -226,7 +221,6 @@ def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: i
     return ann_ret
 
 
-@renamed_arguments(rets="returns")
 def annualized_return_common_inception(returns: pd.DataFrame, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
     start: DateLike | None = None) -> pd.Series:
@@ -539,11 +533,3 @@ __all__ = [
     "annualized_return", "annualized_return_common_inception", "annualized_return_since_inception",
     "cumulative_growth", "average_gain", "average_loss",
 ]
-
-# Old names, kept working with a FutureWarning.
-return_n = deprecated_alias(trailing_return, "return_n")
-return_ytd = deprecated_alias(ytd_return, "return_ytd")
-ann_return = deprecated_alias(annualized_return, "ann_return")
-ann_return_common_si = deprecated_alias(annualized_return_common_inception, "ann_return_common_si")
-compounded_ann_return = deprecated_alias(annualized_return_since_inception, "compounded_ann_return")
-cumgrowth = deprecated_alias(cumulative_growth, "cumgrowth")

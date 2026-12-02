@@ -9,9 +9,7 @@ from .performance import (
 )
 
 from .factors import (
-    plot_factor_data, plot_quantiles_risk_metrics,
-    plot_quantile_correlations, plot_spearman_rank,
-    plot_ic_hist, qqplot_ic, plot_ic_summary,
-    plot_factor_decay, plot_forward_returns,
-    plot_quantiles_annual_turnover,
+    plot_factor_data, plot_quantile_risk_metrics, plot_quantile_correlations,
+    plot_ic_series, plot_ic_hist, plot_ic_qq, plot_ic_summary, plot_ic_decay,
+    plot_quantile_forward_returns, plot_quantile_turnover,
 )

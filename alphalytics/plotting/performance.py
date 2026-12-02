@@ -12,7 +12,6 @@ import matplotlib.lines as mlines
 import seaborn as sns
 from scipy import stats as _sp_stats
 
-from alphalytics._deprecation import renamed_arguments
 from alphalytics.returns.benchmark import capm_table
 from alphalytics.returns.capture import capture_table
 from alphalytics.returns.consistency import (hit_rate, win_loss_ratio, bull_win_loss_ratio,
@@ -140,7 +139,6 @@ def plot_cumulative_performance(returns: pd.DataFrame, title: str = None, period
     return fig, (ax1, ax2, ax3)
 
 
-@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
                      periods_per_year=None, title="Risk-Return Analysis", figsize=(3, 3), fontsize=6,
                      legend_names=None, colors=None,
@@ -284,7 +282,6 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
     return fig, ax
 
 
-@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
                  mar: float = 0.0, periods_per_year=None,
                  title="Sortino Risk-Return Analysis", figsize=(3, 3), fontsize=6,
@@ -396,7 +393,6 @@ def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
     return fig, ax
 
 
-@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
                    mar: float = 0.0, periods_per_year=None,
                    title="Upside vs Downside Deviation", figsize=(3, 3), fontsize=6,
@@ -505,7 +501,6 @@ def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
     return fig, ax
 
 
-@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
                            window: int = 36, periods_per_year=None, normalized: bool = True,
                            title="Risk Stability: Vol-of-Vol", figsize=(3, 3), fontsize=6,
@@ -914,7 +909,6 @@ def plot_xy_symmetric(data: pd.DataFrame, figsize=(3, 3), title=None, fontsize=6
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_capture_ratios(returns: pd.DataFrame, benchmark: pd.Series,
                         figsize=(3, 3), colors=None, title='Up vs. Down Market Capture',
                         fontsize=7, markers=['o']):
@@ -963,7 +957,6 @@ def plot_capture_ratios(returns: pd.DataFrame, benchmark: pd.Series,
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_capture(returns: pd.DataFrame, benchmark: pd.Series,
                  figsize=(3, 3), colors=None, title='Down vs. Up Market Capture',
                  fontsize=7, markers=['o']):
@@ -1003,7 +996,6 @@ def plot_capture(returns: pd.DataFrame, benchmark: pd.Series,
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_tail_capture(returns: pd.DataFrame, benchmark: pd.Series,
                       upper: float = 0.9, lower: float = 0.1,
                       figsize=(3, 3), colors=None, title='Down vs. Up Tail Capture',
@@ -1069,7 +1061,6 @@ def plot_tail_capture(returns: pd.DataFrame, benchmark: pd.Series,
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
               periods_per_year: int = None,
               figsize=(3, 3), colors=None, title='Beta vs. Alpha',
@@ -1114,7 +1105,6 @@ def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark", font_size="fontsize")
 def plot_hit_rates(returns, benchmark,
                    figsize=(3, 3),
                    title='Hit Rate',
@@ -1187,7 +1177,6 @@ def plot_hit_rates(returns, benchmark,
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark", font_size="fontsize")
 def plot_win_loss(returns, benchmark,
                   figsize=(3, 3),
                   title='Win/Loss Ratio',
@@ -1249,7 +1238,6 @@ def plot_win_loss(returns, benchmark,
     return fig, ax
 
 
-@renamed_arguments(fig_size="figsize")
 def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", figsize=(8.25, 3),
               stacked=True, ylim_pad=(0.95, 1.02), tick_fontsize=7, y_fmt=None,
               colors: Union[List[str], str] = None, **kwargs):
@@ -1302,7 +1290,6 @@ def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", figsize=(8.25, 
 
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_rolling_overunder(returns: pd.Series, benchmark: pd.Series,
     window: int = 12, figsize: tuple = (10, 8)) -> tuple[plt.Figure, plt.Axes]:
 
@@ -1462,7 +1449,6 @@ def plot_rolling_metrics(data: Union[pd.Series, pd.DataFrame], figsize: tuple = 
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling information ratio for one or more strategies vs a benchmark.
@@ -1550,7 +1536,6 @@ def plot_rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benc
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling annualized active return for one or more strategies vs a benchmark.
@@ -1636,7 +1621,6 @@ def plot_rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmar
     return fig, ax
 
 
-@renamed_arguments(strategy_returns="returns")
 def plot_rolling_return(returns: Union[pd.Series, pd.DataFrame],
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling annualized return for one or more strategies.
@@ -1932,7 +1916,6 @@ def plot_compare_drawdown_volatility(drawdown_dict: dict, figsize: tuple = None,
     return fig, axes
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def plot_capture_hit_rate(returns: pd.DataFrame, benchmark: pd.Series,
                          figsize=(3, 3), colors=None, title='Overall Capture vs Hit Rate',
                          fontsize=7, markers=['o']):

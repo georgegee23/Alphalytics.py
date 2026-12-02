@@ -1,14 +1,19 @@
-from .ic import cs_spearmanr, ts_spearmanr, compute_ic_stats, factor_decay
+"""Factor analysis, one module per topic.
 
-from .quantiles import (
-    to_quantiles, compute_quantile_returns, get_quantile_holdings,
-    compute_mean_quantile_forward_return, fwd_quantile_stats,
-)
+The factor at date t is scored against the returns after t. Pass factor
+values and per-period returns on the same dates, unshifted: each function
+builds the forward return it needs.
 
-from .turnover import (
-    calculate_autocorrelation, compute_factor_autocorr, quantile_turnover,
-    # Old names, kept working with a FutureWarning when called.
-    compute_quantile_turnover, compute_quantiles_turnover,
-)
+- forward:   forward_returns, the compounded return over the next rows
+- ic:        information coefficient, its summary statistics and decay
+- quantiles: quantile buckets and the returns each bucket earns
+- turnover:  factor autocorrelation and quantile turnover
+"""
 
-from .utils import compute_forward_returns
+from . import forward, ic, quantiles, turnover
+from .forward import *  # noqa: F401,F403
+from .ic import *  # noqa: F401,F403
+from .quantiles import *  # noqa: F401,F403
+from .turnover import *  # noqa: F401,F403
+
+__all__ = [*forward.__all__, *ic.__all__, *quantiles.__all__, *turnover.__all__]

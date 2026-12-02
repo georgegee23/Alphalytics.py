@@ -5,10 +5,8 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -23,7 +21,6 @@ def hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((excess > 0).mean())
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def bull_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -46,7 +43,6 @@ def bull_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((strat[bull] - bench[bull] > 0).mean())
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def bear_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -69,7 +65,6 @@ def bear_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((strat[bear] - bench[bear] > 0).mean())
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def skill_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
     """
@@ -186,7 +181,6 @@ def hit_rate_table(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     return hitrate_df
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -209,7 +203,6 @@ def win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_win / avg_loss)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def bull_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -232,7 +225,6 @@ def bull_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_win / avg_loss)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def bear_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -259,6 +251,3 @@ __all__ = [
     "hit_rate", "bull_hit_rate", "bear_hit_rate", "skill_hit_rate", "hit_rate_table",
     "win_loss_ratio", "bull_win_loss_ratio", "bear_win_loss_ratio",
 ]
-
-# Old name, kept working with a FutureWarning.
-hit_rates = deprecated_alias(hit_rate_table, "hit_rates")

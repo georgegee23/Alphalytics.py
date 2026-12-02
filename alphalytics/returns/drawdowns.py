@@ -5,7 +5,6 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 
 
@@ -189,7 +188,6 @@ def top_drawdowns(returns: pd.Series, n: int = 5, periods_per_year: int = None) 
     return df
 
 
-@renamed_arguments(strategies="returns")
 def compare_drawdowns(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series, 
     n: int = 5, periods_per_year: int = None) -> dict:
     """
@@ -343,7 +341,6 @@ def _pivot_comparison(comparison: dict, field: str, columns: pd.Index) -> pd.Dat
     return table
 
 
-@renamed_arguments(strategies="returns")
 def drawdowns_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     n: int = 5) -> pd.DataFrame:
     """
@@ -371,7 +368,6 @@ def drawdowns_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Serie
     return _pivot_comparison(comparison, "Depth", columns)
 
 
-@renamed_arguments(strategies="returns")
 def time_to_recovery_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     n: int = 5) -> pd.DataFrame:
     """

@@ -6,7 +6,6 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 
 
@@ -227,7 +226,6 @@ def treynor_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return treynor.iloc[0] if is_series else treynor
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -251,7 +249,6 @@ def active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return float(excess.mean() * periods_per_year)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def tracking_error(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series, periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -274,7 +271,6 @@ def tracking_error(returns: Union[pd.Series, pd.DataFrame],
     return float(excess.std(ddof=1) * np.sqrt(periods_per_year))
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -298,7 +294,3 @@ __all__ = [
     "beta", "bull_bear_beta", "capm_table", "treynor_ratio",
     "active_return", "tracking_error", "information_ratio",
 ]
-
-# Old names, kept working with a FutureWarning.
-compute_capm = deprecated_alias(capm_table, "compute_capm")
-active_risk = deprecated_alias(tracking_error, "active_risk")

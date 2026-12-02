@@ -5,7 +5,6 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 from ._annualize import DateLike, InsufficientHistoryError, _check_annualize
 from .performance import (
@@ -22,7 +21,6 @@ from .consistency import (
 )
 
 
-@renamed_arguments(rets="returns")
 def performance_table(returns: pd.DataFrame, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
     start: DateLike | None = None) -> pd.DataFrame:
@@ -120,7 +118,6 @@ def _performance_table_calendar(returns: pd.DataFrame, start) -> pd.DataFrame:
     return pd.concat([m1, m3, ytd, *years, si], axis=1)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def consistency_table(returns: pd.DataFrame | pd.Series, benchmark: pd.Series,
     periods_per_year: int = None) -> pd.DataFrame:
     """Evaluates the relative consistency and active risk of one or multiple strategies.
@@ -162,7 +159,6 @@ def consistency_table(returns: pd.DataFrame | pd.Series, benchmark: pd.Series,
     return pd.DataFrame(results).T
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def asymmetry_table(returns: pd.DataFrame | pd.Series,
     benchmark: pd.Series) -> pd.DataFrame:
     """Evaluates the up/down asymmetry and payoff profile of one or multiple strategies.
@@ -206,7 +202,6 @@ def asymmetry_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def risk_adjusted_return_table(returns: pd.DataFrame | pd.Series,
     benchmark: pd.Series, rfr: float = 0.0,
     periods_per_year: int = None, alpha: float = 0.95) -> pd.DataFrame:
@@ -256,7 +251,6 @@ def risk_adjusted_return_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
-@renamed_arguments(strategy_returns="returns")
 def dispersion_table(returns: pd.DataFrame | pd.Series,
     window: int = 36, periods_per_year: int = None, mar: float = 0.0,
     normalized_vov: bool = True) -> pd.DataFrame:
@@ -308,7 +302,6 @@ def dispersion_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
-@renamed_arguments(strategy_returns="returns")
 def distribution_table(returns: pd.DataFrame | pd.Series,
     tail_quantile: float = 0.05) -> pd.DataFrame:
     """Evaluates the distributional shape of one or multiple strategies.
@@ -358,10 +351,3 @@ __all__ = [
     "performance_table", "consistency_table", "asymmetry_table",
     "risk_adjusted_return_table", "dispersion_table", "distribution_table",
 ]
-
-# Old names, kept working with a FutureWarning.
-evaluate_consistency = deprecated_alias(consistency_table, "evaluate_consistency")
-evaluate_asymmetry = deprecated_alias(asymmetry_table, "evaluate_asymmetry")
-evaluate_rar = deprecated_alias(risk_adjusted_return_table, "evaluate_rar")
-evaluate_dispersion = deprecated_alias(dispersion_table, "evaluate_dispersion")
-evaluate_distribution = deprecated_alias(distribution_table, "evaluate_distribution")

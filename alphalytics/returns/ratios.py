@@ -9,18 +9,12 @@ from typing import Literal, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 from ._annualize import DateLike, _check_annualize
 from .performance import annualized_return_since_inception
 from .volatility import downside_variance
 from .drawdowns import max_drawdown, ulcer_index
 from .distribution import cvar
-
-# Moved to other modules; still importable from here.
-from .benchmark import treynor_ratio  # noqa: F401
-from .volatility import deviation_ratio  # noqa: F401
-from .distribution import tail_dispersion_ratio  # noqa: F401
 
 
 def sharpe_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
@@ -321,7 +315,6 @@ def tail_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_up / avg_lo)
 
 
-@renamed_arguments(strategy_returns="returns")
 def omega_ratio(returns: Union[pd.Series, pd.DataFrame],
     mar: Union[float, pd.Series] = 0.0) -> Union[float, pd.Series]:
 
@@ -352,7 +345,3 @@ __all__ = [
     "sharpe_ratio", "sortino_ratio", "calmar_ratio", "martin_ratio", "starr",
     "rachev_ratio", "tail_ratio", "omega_ratio",
 ]
-
-# Old name, kept working with a FutureWarning. It was Omega at a zero
-# threshold under another name.
-pain_ratio = deprecated_alias(omega_ratio, "pain_ratio")

@@ -1,89 +1,88 @@
+"""How fast a factor, and the quantile books built from it, change.
 
-import pandas as pd
+Lags are applied on the original index, so a missing date stays a gap
+instead of closing up.
+"""
+
 import numpy as np
+import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias
+from .forward import _check_positive_int
+from .quantiles import _labels
 
 
-# ============== TURNOVER ANALYSIS ============== #
+def _check_frame(frame: pd.DataFrame, name: str) -> None:
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError(f"{name} must be a pd.DataFrame, got {type(frame).__name__}")
 
-def calculate_autocorrelation(factor_ts, lag=1):
-    """
-    Calculate the autocorrelation for each column in the DataFrame at a specified lag.
 
-    The lag is applied on the original index, so a missing print stays a gap
-    instead of closing up. A column with ``lag + 1`` or fewer finite values
-    returns NaN.
+def factor_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:
+    """Autocorrelation through time of each asset's raw factor value.
 
-    Parameters:
-    factor_ts (pd.DataFrame): The input DataFrame with time series data in columns, typically factor scores.
-    lag (int): The lag at which to calculate the autocorrelation. Must be a positive integer. Default is 1.
-
-    Returns:
-    pd.Series: A Series containing autocorrelation values for each column, indexed by column names.
-              Returns NaN for columns with insufficient data (length <= lag + 1 after dropping NaNs).
-    """
-    autocorrelations = {}
-    for column in factor_ts.columns:
-        series = factor_ts[column]
-        # Lag on the original index. Dropping NaNs first would turn a
-        # calendar lag into a lag across the previous valid print.
-        if series.dropna().shape[0] <= lag + 1:
-            autocorr = np.nan
-        else:
-            autocorr = series.autocorr(lag=lag)
-        autocorrelations[column] = autocorr
-    return pd.Series(autocorrelations)
-
-def compute_factor_autocorr(factor_ts: pd.DataFrame, max_lag: int):
-    """
-    Compute the average autocorrelation across all columns for a range of lags.
-
-    This function calculates the mean autocorrelation across all columns of the input DataFrame
-    for lags ranging from 1 to max_lag - 1. It uses `calculate_autocorrelation` to compute per-column
-    autocorrelations and averages them for each lag. The result is a Series indexed by lag values.
-
-    Parameters:
-    factor_ts (pd.DataFrame): The input DataFrame with factor time series data in columns.
-    max_lag (int): The upper bound (exclusive) of the lag range for autocorrelation computation.
+    Args:
+        factor: Factor values, dates x assets.
+        lag: Lag in rows.
 
     Returns:
-    pd.Series: A Series with lags as indices (1 to max_lag - 1) and average autocorrelations as values.
-              The mean is computed over non-NaN autocorrelations for each lag.
+        Autocorrelation by asset. NaN for an asset with ``lag + 1`` or
+        fewer values.
     """
-    lags_range = range(1, max_lag)
-    autocorr_lag_dict = {}
-    for lag in lags_range:
-        autocorr_lag_dict[lag] = calculate_autocorrelation(factor_ts, lag=lag).mean()
-    autocorr_series = pd.Series(autocorr_lag_dict)
-    return autocorr_series
+    _check_frame(factor, "factor")
+    _check_positive_int(lag, "lag")
+    result = {}
+    for column in factor.columns:
+        series = factor[column]
+        result[column] = np.nan if series.count() <= lag + 1 else series.autocorr(lag=lag)
+    return pd.Series(result, dtype=float)
 
 
-def _single_quantile_turnover(quantiles:pd.DataFrame, target_quantile) -> pd.Series:
+def factor_autocorrelation_decay(factor: pd.DataFrame, max_lag: int = 12) -> pd.Series:
+    """Mean across assets of `factor_autocorrelation` at lags 1 .. ``max_lag``.
 
-    """
-    Turnover of one quantile from the previous date to this one.
-
-    Turnover is ``1 - |intersection| / |union|`` of the names in the
-    quantile on the two dates, so names that enter count as well as names
-    that leave. The first date is NaN. An empty union is NaN.
-
-    Parameters:
-    - quantiles: DataFrame where each row is a time period, each column is an asset,
-                and values represent the quantile assignments
-    - target_quantile: The specific quantile to calculate turnover for
+    Args:
+        factor: Factor values, dates x assets.
+        max_lag: The longest lag, inclusive.
 
     Returns:
-    - pd.Series with turnover rates for each time period
+        Mean autocorrelation by lag ("Lag"), skipping assets where it is NaN.
     """
+    _check_positive_int(max_lag, "max_lag")
+    result = pd.Series({lag: factor_autocorrelation(factor, lag).mean() for lag in range(1, max_lag + 1)},
+                       dtype=float)
+    result.index.name = "Lag"
+    return result
 
 
+def factor_rank_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:
+    """Cross-sectional rank correlation of the factor with itself ``lag`` rows earlier.
+
+    The usual proxy for a factor's turnover: near 1 the ranking barely
+    changes and a portfolio built on it trades little.
+
+    Args:
+        factor: Factor values, dates x assets.
+        lag: Lag in rows.
+
+    Returns:
+        Spearman correlation by date, named "Rank Autocorrelation". NaN on
+        the first ``lag`` dates and on a date with fewer than two assets
+        ranked on both.
+    """
+    _check_frame(factor, "factor")
+    _check_positive_int(lag, "lag")
+    result = factor.corrwith(factor.shift(lag), axis=1, method="spearman")
+    result.name = "Rank Autocorrelation"
+    return result
+
+
+def _single_quantile_turnover(quantiles: pd.DataFrame, quantile) -> pd.Series:
+    """`quantile_turnover` for one label, on the dates with any label."""
     quantiles = quantiles.dropna(how="all")
-    # 1 where the asset is in the target quantile. NaN membership is not a holding.
-    held = (quantiles == target_quantile).astype(float)
+    # 1 where the asset is in the quantile. NaN membership is not a holding.
+    held = (quantiles == quantile).astype(float)
     previous = held.shift(1)
 
-    held_now = held.fillna(0.0) > 0
+    held_now = held > 0
     held_prev = previous.fillna(0.0) > 0
     # The first date has no prior book. An empty union (nobody held on
     # either date) is undefined, not zero turnover.
@@ -94,46 +93,8 @@ def _single_quantile_turnover(quantiles:pd.DataFrame, target_quantile) -> pd.Ser
     return turnover.where(has_history)
 
 
-def _all_quantiles_turnover(quantiles: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute turnover rates for all quantiles in a DataFrame, proportion of holdings that changed quantiles.
-
-    Parameters:
-    - quantiles: DataFrame where each row is a time period, columns are assets,
-                values represent quantile assignments (typically integers)
-
-    Returns:
-    - DataFrame with turnover rates for each quantile over time
-    """
-    # Get actual unique quantiles present in the data
-    quantile_values = pd.unique(quantiles.values.ravel())
-    quantile_list = sorted([q for q in quantile_values if pd.notnull(q)])
-
-    turnover_dict = {}
-
-    for q in quantile_list:
-        try:
-            # Calculate turnover for each quantile with error handling
-            turnover_series = _single_quantile_turnover(quantiles, target_quantile=q)
-
-            # Handle empty results and division by zero cases
-            if not turnover_series.empty:
-                turnover_dict[f"Q{int(q)}"] = turnover_series.replace([np.inf, -np.inf], np.nan)
-
-        except ZeroDivisionError:
-            print(f"Warning: No holdings in quantile {q} for some periods")
-            turnover_dict[f"Q{int(q)}"] = pd.Series(index=quantiles.index, data=np.nan)
-
-    # Create DataFrame and align all series by index
-    quantiles_turnover_df = pd.DataFrame(turnover_dict).reindex(quantiles.index).dropna(how = "all")
-    quantiles_turnover_df.columns = turnover_dict.keys()
-
-    return quantiles_turnover_df
-
-
 def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
-    """
-    Turnover of quantile membership from each date to the next.
+    """Turnover of quantile membership from each date to the next.
 
     Turnover is ``1 - |intersection| / |union|`` of the names in a quantile
     on two consecutive dates, so names that enter count as well as names
@@ -149,12 +110,14 @@ def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
         pd.Series for one quantile; for ``None``, a DataFrame with columns
         "Q1", "Q2", ... and the dates on which any quantile has a value.
     """
-    if quantile is None:
-        return _all_quantiles_turnover(quantiles)
-    return _single_quantile_turnover(quantiles, quantile)
+    _check_frame(quantiles, "quantiles")
+    if quantile is not None:
+        return _single_quantile_turnover(quantiles, quantile)
+    table = pd.DataFrame({f"Q{int(q)}": _single_quantile_turnover(quantiles, q) for q in _labels(quantiles)})
+    return table.reindex(quantiles.index).dropna(how="all")
 
 
-# Old names, kept working with a FutureWarning.
-compute_quantile_turnover = deprecated_alias(
-    quantile_turnover, "compute_quantile_turnover", target_quantile="quantile")
-compute_quantiles_turnover = deprecated_alias(quantile_turnover, "compute_quantiles_turnover")
+__all__ = [
+    "factor_autocorrelation", "factor_autocorrelation_decay", "factor_rank_autocorrelation",
+    "quantile_turnover",
+]

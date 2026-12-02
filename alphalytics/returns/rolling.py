@@ -12,7 +12,6 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
 
 
@@ -134,7 +133,6 @@ def rolling_beta(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return rolling_betas.iloc[:, 0] if is_series else rolling_betas
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, method: str = "arithmetic") -> Union[pd.Series, pd.DataFrame]:
     """Rolling annualized active return (strategy minus benchmark).
@@ -185,7 +183,6 @@ def rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd
     return result
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_tracking_error(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, method: str = "arithmetic") -> Union[pd.Series, pd.DataFrame]:
     """Rolling annualized tracking error (std of active returns).
@@ -230,7 +227,6 @@ def rolling_tracking_error(returns: Union[pd.Series, pd.DataFrame], benchmark: p
     return result
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None) -> Union[pd.Series, pd.DataFrame]:
     """Compute rolling annualized information ratio for one or more strategies.
@@ -267,7 +263,6 @@ def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark
     return rolling_ir.iloc[:, 0] if was_series else rolling_ir
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_hit_rate(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
                             window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Hit Rate / Batting Average (proportion of periods with positive excess returns).
@@ -325,7 +320,6 @@ def _full_sum(values: Union[pd.Series, pd.DataFrame], window: int):
     return values.rolling(window, min_periods=window).sum()
 
 
-@renamed_arguments(strategy_returns="returns")
 def rolling_omega_ratio(returns: Union[pd.Series, pd.DataFrame],
     mar: Union[float, pd.Series] = 0.0, window: int = 36) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Omega Ratio over a trailing window.
@@ -401,7 +395,6 @@ def _rolling_capture(returns, benchmark, window, directions):
     return _finish(result, was_series)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Up Capture Ratio using the Geometric Mean method.
@@ -424,7 +417,6 @@ def rolling_up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Se
     return _rolling_capture(returns, benchmark, window, ("up",))
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Down Capture Ratio using the Geometric Mean method.
@@ -447,7 +439,6 @@ def rolling_down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.
     return _rolling_capture(returns, benchmark, window, ("down",))
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def rolling_capture_spread(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Capture Spread: rolling Up Capture − rolling Down Capture.
@@ -473,7 +464,3 @@ __all__ = [
     "rolling_hit_rate", "rolling_omega_ratio",
     "rolling_up_capture", "rolling_down_capture", "rolling_capture_spread",
 ]
-
-# Old names, kept working with a FutureWarning.
-annualized_rolling_return = deprecated_alias(rolling_annualized_return, "annualized_rolling_return")
-rolling_active_risk = deprecated_alias(rolling_tracking_error, "rolling_active_risk")

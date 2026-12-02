@@ -1,4 +1,4 @@
-"""Tests for alphalytics.plotting.performance — plot_capture_hit_rate."""
+"""Tests for alphalytics.plotting."""
 
 import matplotlib
 matplotlib.use("Agg")  # non-interactive backend for CI
@@ -15,7 +15,12 @@ from alphalytics.plotting.performance import (
 from alphalytics.returns import performance_table
 from alphalytics.returns import annualized_return_common_inception
 from alphalytics.returns.ratios import sharpe_ratio, sortino_ratio
-from alphalytics.returns import annualized_volatility
+from alphalytics.returns import annualized_volatility, annualized_return_since_inception
+from alphalytics.factors import ic_decay, quantile_returns, to_quantiles
+from alphalytics.plotting.factors import (
+    plot_ic_decay, plot_ic_summary, plot_quantile_forward_returns,
+    plot_quantile_risk_metrics, plot_quantile_turnover,
+)
 
 
 @pytest.fixture
@@ -226,3 +231,43 @@ class TestRiskReturnSlope:
                 assert y / x == pytest.approx(expected)
         finally:
             plt.close(fig)
+
+
+class TestFactorPlots:
+    @pytest.fixture
+    def factor_data(self):
+        idx = pd.date_range("2018-01-05", periods=120, freq="W-FRI")
+        rng = np.random.default_rng(11)
+        returns = pd.DataFrame(rng.normal(0.002, 0.03, (len(idx), 20)), index=idx,
+                               columns=[f"S{i}" for i in range(20)])
+        factor = returns.shift(-1) + rng.normal(0, 0.03, returns.shape)
+        return factor, returns
+
+    def test_quantile_risk_metrics_uses_package_metrics(self, factor_data):
+        factor, returns = factor_data
+        q_returns = quantile_returns(to_quantiles(factor, 5), returns)
+        fig, axes = plot_quantile_risk_metrics(q_returns)
+        try:
+            heights = [p.get_height() for p in axes[0].patches]
+            expected = annualized_return_since_inception(q_returns, periods_per_year=52)
+            assert heights == pytest.approx(expected.to_list())
+        finally:
+            plt.close(fig)
+
+    def test_ic_plots(self, factor_data):
+        factor, returns = factor_data
+        fig, axes = plot_ic_summary(factor, returns, window=12, periods=2)
+        plt.close(fig)
+        fig, ax = plot_ic_decay(factor, returns, max_periods=4)
+        assert ax[0].get_lines()[0].get_ydata() == pytest.approx(
+            ic_decay(factor, returns, 4)["Mean"].to_numpy())
+        plt.close(fig)
+
+    def test_quantile_plots(self, factor_data):
+        factor, returns = factor_data
+        quantiles = to_quantiles(factor, 5)
+        fig, ax = plot_quantile_forward_returns(quantiles, returns, periods=[4])
+        assert ax.shape == (2, 1)
+        plt.close(fig)
+        fig, ax = plot_quantile_turnover(quantiles)
+        plt.close(fig)

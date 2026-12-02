@@ -5,7 +5,6 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias
 from alphalytics.utils import _infer_periods_per_year
 from .rolling import rolling_volatility
 
@@ -268,8 +267,3 @@ __all__ = [
     "upside_variance", "annualized_upside_deviation",
     "variance_ratio", "deviation_ratio",
 ]
-
-# Old names, kept working with a FutureWarning.
-annual_std = deprecated_alias(annualized_volatility, "annual_std")
-ann_downside_deviation = deprecated_alias(annualized_downside_deviation, "ann_downside_deviation")
-ann_upside_deviation = deprecated_alias(annualized_upside_deviation, "ann_upside_deviation")

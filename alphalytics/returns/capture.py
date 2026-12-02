@@ -5,7 +5,6 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics._deprecation import deprecated_alias, renamed_arguments
 
 
 def _geometric_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
@@ -53,7 +52,6 @@ def _geometric_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Se
     return float(result.iloc[0]) if scalar_input else result
 
 
-@renamed_arguments(benchmark_returns="benchmark")
 def up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) -> Union[float, pd.Series]:
     """
     Calculates the Up Capture Ratio using the Geometric Mean method.
@@ -72,7 +70,6 @@ def up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) ->
     return _geometric_capture(returns, benchmark, "up")
 
 
-@renamed_arguments(benchmark_returns="benchmark")
 def down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) -> Union[float, pd.Series]:
     """
     Calculates the Down Capture Ratio using the Geometric Mean method.
@@ -91,7 +88,6 @@ def down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) 
     return _geometric_capture(returns, benchmark, "down")
 
 
-@renamed_arguments(benchmark_returns="benchmark")
 def capture_spread(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
     """
@@ -111,7 +107,6 @@ def capture_spread(returns: Union[pd.Series, pd.DataFrame],
     return up_capture(returns, benchmark) - down_capture(returns, benchmark)
 
 
-@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
 def tail_capture_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series, upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
     """
@@ -207,7 +202,6 @@ def overall_capture(returns: Union[pd.Series, pd.DataFrame],
     return _overall_capture(up_capture(returns, benchmark), down_capture(returns, benchmark))
 
 
-@renamed_arguments(benchmark_returns="benchmark")
 def capture_table(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     """
     Calculates Up Capture, Down Capture, Overall Capture and Spread for multiple strategies.
@@ -247,6 +241,3 @@ __all__ = [
     "up_capture", "down_capture", "capture_spread", "overall_capture",
     "tail_capture_ratio", "capture_table",
 ]
-
-# Old name, kept working with a FutureWarning.
-capture_ratios = deprecated_alias(capture_table, "capture_ratios")

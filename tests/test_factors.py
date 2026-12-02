@@ -1,28 +1,146 @@
-"""Tests for alphalytics.factors — quantiles, turnover, IC."""
+"""Tests for alphalytics.factors — forward returns, IC, quantiles, turnover."""
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import ttest_1samp
 
-from alphalytics.factors.quantiles import (
-    to_quantiles,
-    compute_quantile_returns,
-    fwd_quantile_stats,
-)
-from alphalytics.factors.turnover import (
-    calculate_autocorrelation,
-    compute_factor_autocorr,
+from alphalytics.factors import (
+    forward_returns,
+    information_coefficient, time_series_ic, ic_summary, ic_decay,
+    to_quantiles, quantile_members, quantile_returns,
+    quantile_forward_returns, quantile_forward_table,
+    factor_autocorrelation, factor_autocorrelation_decay, factor_rank_autocorrelation,
     quantile_turnover,
 )
-from alphalytics.factors.ic import cs_spearmanr, ts_spearmanr, factor_decay
+
+
+@pytest.fixture
+def predictive(asset_returns):
+    """A factor that knows next period's return, plus noise."""
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 0.02, asset_returns.shape)
+    return asset_returns.shift(-1) + noise, asset_returns
+
+
+class TestForwardReturns:
+    def test_compounds_the_next_rows(self):
+        idx = pd.date_range("2020-01-31", periods=5, freq="ME")
+        r = pd.Series([0.10, 0.20, -0.10, 0.05, 0.03], index=idx)
+        fwd = forward_returns(r, 2)
+        assert fwd.iloc[0] == pytest.approx(1.20 * 0.90 - 1)
+        assert fwd.iloc[2] == pytest.approx(1.05 * 1.03 - 1)
+        assert fwd.iloc[3:].isna().all()
+
+    def test_one_period_is_the_next_return(self, asset_returns):
+        pd.testing.assert_frame_equal(forward_returns(asset_returns, 1), asset_returns.shift(-1))
+
+    def test_gap_is_not_compounded_as_zero(self):
+        idx = pd.date_range("2020-01-31", periods=5, freq="ME")
+        r = pd.Series([0.01, 0.02, np.nan, 0.03, 0.04], index=idx)
+        fwd = forward_returns(r, 2)
+        # Both windows that contain the missing month are NaN, not 2% or 3%.
+        assert np.isnan(fwd.iloc[0]) and np.isnan(fwd.iloc[1])
+        # The window after the gap is complete again.
+        assert fwd.iloc[2] == pytest.approx(1.03 * 1.04 - 1)
+
+    def test_total_loss(self):
+        idx = pd.date_range("2020-01-31", periods=5, freq="ME")
+        r = pd.Series([0.01, -1.0, 0.50, 0.20, 0.10], index=idx)
+        fwd = forward_returns(r, 2)
+        assert fwd.iloc[0] == -1.0
+        # The wiped-out period has left the window.
+        assert fwd.iloc[1] == pytest.approx(1.50 * 1.20 - 1)
+
+    def test_bad_periods(self, asset_returns):
+        for bad in (0, -1, 1.5, True):
+            with pytest.raises(ValueError):
+                forward_returns(asset_returns, bad)
+
+
+class TestInformationCoefficient:
+    def test_scores_the_next_return_without_shifting(self, asset_returns):
+        # The factor at t equals the return at t+1: a perfect one-period IC.
+        ic = information_coefficient(asset_returns.shift(-1), asset_returns)
+        assert ic.dropna().to_numpy() == pytest.approx(1.0)
+        assert ic.name == "IC"
+
+    def test_same_period_return_is_not_scored(self, asset_returns):
+        # A factor equal to the return already earned at t has no edge.
+        ic = information_coefficient(asset_returns, asset_returns).dropna()
+        assert abs(ic.mean()) < 0.5
+
+    def test_range_and_index(self, factor_df, asset_returns):
+        ic = information_coefficient(factor_df, asset_returns)
+        assert ic.index.equals(factor_df.index)
+        assert ic.dropna().between(-1, 1).all()
+        assert np.isnan(ic.iloc[-1])
+
+    def test_index_must_match(self, factor_df, asset_returns):
+        with pytest.raises(ValueError):
+            information_coefficient(factor_df.iloc[1:], asset_returns)
+
+    def test_time_series_ic(self, factor_df, asset_returns):
+        result = time_series_ic(factor_df, asset_returns)
+        assert isinstance(result, pd.Series)
+        assert result.index.equals(factor_df.columns)
+
+
+class TestICSummary:
+    def test_columns_and_values(self, predictive):
+        factor, returns = predictive
+        table = ic_summary(factor, returns, alternative="two-sided")
+        assert list(table.columns) == [
+            "Mean", "Std", "ICIR", "Skew", "Kurtosis", "T P-Value",
+            "Wilcoxon P-Value", "IC > 0", "Sign P-Value", "Observations",
+        ]
+        assert table.index.tolist() == [1] and table.index.name == "Periods"
+        ic = information_coefficient(factor, returns).dropna()
+        row = table.iloc[0]
+        assert row["Mean"] == pytest.approx(ic.mean())
+        assert row["ICIR"] == pytest.approx(ic.mean() / ic.std())
+        assert row["T P-Value"] == pytest.approx(ttest_1samp(ic, 0).pvalue)
+        assert row["IC > 0"] == pytest.approx((ic > 0).mean())
+        assert row["Observations"] == len(ic)
+
+    def test_constant_ic(self, asset_returns):
+        row = ic_summary(asset_returns.shift(-1), asset_returns).iloc[0]
+        assert row["Mean"] == pytest.approx(1.0)
+        assert row["T P-Value"] == 0.0
+        assert np.isnan(row["ICIR"])
+
+    def test_bad_alternative(self, factor_df, asset_returns):
+        with pytest.raises(ValueError):
+            ic_summary(factor_df, asset_returns, alternative="bigger")
+
+    def test_no_ic_raises(self, monthly_index):
+        frame = pd.DataFrame({"A": 1.0}, index=monthly_index)
+        with pytest.raises(ValueError):
+            ic_summary(frame, frame)
+
+
+class TestICDecay:
+    def test_rows_match_ic_summary(self, predictive):
+        factor, returns = predictive
+        decay = ic_decay(factor, returns, max_periods=3)
+        assert decay.index.tolist() == [1, 2, 3]
+        for periods in (1, 3):
+            pd.testing.assert_series_equal(
+                decay.loc[periods], ic_summary(factor, returns, periods).iloc[0], check_names=False)
+
+    def test_is_forward(self):
+        idx = pd.date_range("2020-01-31", periods=24, freq="ME")
+        rng = np.random.default_rng(0)
+        returns = pd.DataFrame(rng.normal(0, 0.05, (len(idx), 6)), index=idx, columns=list("ABCDEF"))
+        decay = ic_decay(returns.shift(-1), returns, max_periods=1)
+        assert decay.loc[1, "Mean"] == pytest.approx(1.0)
 
 
 class TestToQuantiles:
     def test_basic(self, factor_df):
         result = to_quantiles(factor_df, n_quantiles=5, axis=1)
         assert result.shape == factor_df.shape
-        unique_vals = result.stack().dropna().unique()
-        assert set(unique_vals).issubset({1, 2, 3, 4, 5})
+        assert set(result.stack().dropna().unique()).issubset({1, 2, 3, 4, 5})
 
     def test_wrong_type(self):
         with pytest.raises(TypeError):
@@ -38,36 +156,33 @@ class TestToQuantiles:
 
     def test_default_axis_is_cross_sectional(self):
         idx = pd.date_range("2020-01-31", periods=3, freq="ME")
-        factors = pd.DataFrame({"A": [1.0, 3.0, 5.0], "B": [2.0, 4.0, 6.0]}, index=idx)
-        assert to_quantiles(factors, n_quantiles=2).equals(
-            to_quantiles(factors, n_quantiles=2, axis=1)
-        )
+        factor = pd.DataFrame({"A": [1.0, 3.0, 5.0], "B": [2.0, 4.0, 6.0]}, index=idx)
+        assert to_quantiles(factor, n_quantiles=2).equals(to_quantiles(factor, n_quantiles=2, axis=1))
 
     def test_collapsed_bins_are_nan(self):
         idx = pd.date_range("2020-01-31", periods=1, freq="ME")
-        factors = pd.DataFrame([[1.0, 1.0, 1.0, 1.0]], index=idx, columns=list("ABCD"))
-        result = to_quantiles(factors, n_quantiles=4)
-        assert result.isna().all().all()
+        factor = pd.DataFrame([[1.0, 1.0, 1.0, 1.0]], index=idx, columns=list("ABCD"))
+        assert to_quantiles(factor, n_quantiles=4).isna().all().all()
 
 
-class TestComputeQuantileReturns:
+class TestQuantileMembers:
+    def test_mask(self):
+        q = pd.DataFrame({"A": [1, 2], "B": [1, np.nan]})
+        members = quantile_members(q, 1)
+        assert members.to_numpy().tolist() == [[True, True], [False, False]]
+
+
+class TestQuantileReturns:
     def test_basic(self, factor_df, asset_returns):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
-        result = compute_quantile_returns(quantiles, asset_returns)
-        assert isinstance(result, pd.DataFrame)
-        assert all(c.startswith("Q") for c in result.columns)
+        result = quantile_returns(quantiles, asset_returns)
+        assert list(result.columns) == ["Q1", "Q2", "Q3"]
 
     def test_assignments_are_lagged_one_period(self):
         idx = pd.date_range("2020-01-31", periods=3, freq="ME")
-        quantiles = pd.DataFrame(
-            {"A": [1, 2, 1], "B": [2, 1, 2]},
-            index=idx,
-        )
-        returns = pd.DataFrame(
-            {"A": [100.0, 1.0, 2.0], "B": [100.0, 2.0, 1.0]},
-            index=idx,
-        )
-        result = compute_quantile_returns(quantiles, returns)
+        quantiles = pd.DataFrame({"A": [1, 2, 1], "B": [2, 1, 2]}, index=idx)
+        returns = pd.DataFrame({"A": [100.0, 1.0, 2.0], "B": [100.0, 2.0, 1.0]}, index=idx)
+        result = quantile_returns(quantiles, returns)
         # Quantiles from t0 earn the returns at t1: Q1 -> A -> 1, Q2 -> B -> 2.
         assert result.loc[idx[1], "Q1"] == pytest.approx(1.0)
         assert result.loc[idx[1], "Q2"] == pytest.approx(2.0)
@@ -75,59 +190,69 @@ class TestComputeQuantileReturns:
 
     def test_mismatched_shape_raises(self, factor_df, monthly_index):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
-        bad_returns = pd.DataFrame(
-            {"X": np.zeros(len(monthly_index))}, index=monthly_index
-        )
+        bad = pd.DataFrame({"X": np.zeros(len(monthly_index))}, index=monthly_index)
         with pytest.raises(ValueError):
-            compute_quantile_returns(quantiles, bad_returns)
+            quantile_returns(quantiles, bad)
 
 
-class TestFwdQuantileStats:
-    def test_basic(self, factor_df, asset_returns):
-        quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
-        result = fwd_quantile_stats(asset_returns, quantiles, forward_periods=1)
-        assert isinstance(result, pd.DataFrame)
-        assert "Return" in result.columns
-        assert "Risk-Adjusted Return" in result.columns
+class TestQuantileForwardReturns:
+    def test_one_period_is_quantile_returns_on_the_formation_date(self, factor_df, asset_returns):
+        quantiles = to_quantiles(factor_df, n_quantiles=3)
+        earned = quantile_returns(quantiles, asset_returns)
+        formed = quantile_forward_returns(quantiles, asset_returns, 1)
+        formed.index = asset_returns.index[asset_returns.index.get_indexer(formed.index) + 1]
+        pd.testing.assert_frame_equal(formed, earned, check_freq=False)
+
+    def test_asset_with_a_gap_is_left_out(self):
+        idx = pd.date_range("2020-01-31", periods=4, freq="ME")
+        quantiles = pd.DataFrame({"A": [1.0] * 4, "B": [1.0] * 4}, index=idx)
+        returns = pd.DataFrame({"A": [0.0, 0.10, 0.10, 0.0], "B": [0.0, 0.20, np.nan, 0.0]}, index=idx)
+        result = quantile_forward_returns(quantiles, returns, 2)
+        assert result.loc[idx[0], "Q1"] == pytest.approx(1.10 * 1.10 - 1)
+
+    def test_table(self, factor_df, asset_returns):
+        quantiles = to_quantiles(factor_df, n_quantiles=3)
+        table = quantile_forward_table(quantiles, asset_returns, 2)
+        by_date = quantile_forward_returns(quantiles, asset_returns, 2)
+        assert list(table.columns) == ["Return", "Risk-Adjusted Return"]
+        assert table.index.tolist() == ["Q1", "Q2", "Q3"]
+        assert table["Return"].to_numpy() == pytest.approx(by_date.mean().to_numpy())
 
     def test_zero_std_gives_nan_not_inf(self, monthly_index):
-        """When all forward returns are identical, risk-adjusted should be NaN."""
         cols = ["A", "B", "C"]
-        # Constant returns → zero std in forward returns
-        rets = pd.DataFrame(0.01, index=monthly_index, columns=cols)
-        factors = pd.DataFrame(
-            np.tile([1, 2, 3], (len(monthly_index), 1)),
-            index=monthly_index,
-            columns=cols,
-        )
-        result = fwd_quantile_stats(rets, factors, forward_periods=1)
-        risk_adj = result["Risk-Adjusted Return"]
-        # Should be NaN where std is 0, never inf
+        returns = pd.DataFrame(0.01, index=monthly_index, columns=cols)
+        quantiles = pd.DataFrame(np.tile([1, 2, 3], (len(monthly_index), 1)), index=monthly_index, columns=cols)
+        risk_adj = quantile_forward_table(quantiles, returns, 1)["Risk-Adjusted Return"]
         assert not np.isinf(risk_adj.dropna()).any()
 
 
-class TestAutocorrelation:
+class TestFactorAutocorrelation:
     def test_basic(self, factor_df):
-        result = calculate_autocorrelation(factor_df, lag=1)
+        result = factor_autocorrelation(factor_df, lag=1)
         assert isinstance(result, pd.Series)
         assert len(result) == factor_df.shape[1]
 
     def test_insufficient_data(self, monthly_index):
         short = pd.DataFrame({"A": [1.0, 2.0]}, index=monthly_index[:2])
-        result = calculate_autocorrelation(short, lag=1)
-        assert result.isna().all()
+        assert factor_autocorrelation(short, lag=1).isna().all()
 
     def test_lag_keeps_calendar_gaps(self, monthly_index):
-        values = [1.0, 2.0, np.nan, 4.0, 5.0]
-        frame = pd.DataFrame({"A": values}, index=monthly_index[:5])
-        result = calculate_autocorrelation(frame, lag=1)
+        frame = pd.DataFrame({"A": [1.0, 2.0, np.nan, 4.0, 5.0]}, index=monthly_index[:5])
+        result = factor_autocorrelation(frame, lag=1)
         assert result["A"] == pytest.approx(frame["A"].autocorr(lag=1))
         assert result["A"] != pytest.approx(frame["A"].dropna().autocorr(lag=1))
 
-    def test_factor_autocorr_range(self, factor_df):
-        result = compute_factor_autocorr(factor_df, max_lag=5)
-        assert isinstance(result, pd.Series)
-        assert len(result) == 4  # lags 1..4
+    def test_decay_includes_max_lag(self, factor_df):
+        result = factor_autocorrelation_decay(factor_df, max_lag=5)
+        assert result.index.tolist() == [1, 2, 3, 4, 5]
+        assert result[3] == pytest.approx(factor_autocorrelation(factor_df, 3).mean())
+
+    def test_rank_autocorrelation(self, monthly_index):
+        steady = pd.DataFrame({"A": 1.0, "B": 2.0, "C": 3.0}, index=monthly_index[:4])
+        steady = steady.mul(np.arange(1, 5), axis=0)  # values change, ranks do not
+        result = factor_rank_autocorrelation(steady)
+        assert np.isnan(result.iloc[0])
+        assert result.iloc[1:].to_numpy() == pytest.approx(1.0)
 
 
 class TestQuantileTurnover:
@@ -144,42 +269,12 @@ class TestQuantileTurnover:
         assert result.iloc[1] == pytest.approx(2 / 3)
 
     def test_zero_holdings_gives_nan(self, monthly_index):
-        """When no assets are in target quantile, turnover should be NaN."""
-        # All assets in quantile 2 — no assets in quantile 1
-        data = pd.DataFrame(
-            2, index=monthly_index[:5], columns=["A", "B", "C"]
-        )
-        result = quantile_turnover(data, quantile=1)
-        assert result.isna().all(), "Empty quantile → NaN turnover, not inf"
+        data = pd.DataFrame(2, index=monthly_index[:5], columns=["A", "B", "C"])
+        assert quantile_turnover(data, quantile=1).isna().all()
 
     def test_all_quantiles(self, factor_df):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
         result = quantile_turnover(quantiles)
-        assert isinstance(result, pd.DataFrame)
-        assert result.shape[1] >= 1
-
-
-class TestIC:
-    def test_cs_spearmanr(self, factor_df, asset_returns):
-        result = cs_spearmanr(factor_df, asset_returns)
-        assert isinstance(result, pd.Series)
-        # Correlations should be in [-1, 1]
-        vals = result.dropna()
-        assert (vals >= -1).all() and (vals <= 1).all()
-
-    def test_ts_spearmanr(self, factor_df, asset_returns):
-        result = ts_spearmanr(factor_df, asset_returns)
-        assert isinstance(result, pd.Series)
-
-    def test_factor_decay_is_forward(self):
-        idx = pd.date_range("2020-01-31", periods=24, freq="ME")
-        rng = np.random.default_rng(0)
-        returns = pd.DataFrame(
-            rng.normal(0, 0.05, (len(idx), 6)),
-            index=idx,
-            columns=list("ABCDEF"),
-        )
-        # Known at t, equal to the return earned over the next period.
-        factor = returns.shift(-1)
-        decay = factor_decay(factor, returns, max_periods=1)
-        assert decay.loc[1, "IC"] == pytest.approx(1.0)
+        assert list(result.columns) == ["Q1", "Q2", "Q3"]
+        pd.testing.assert_series_equal(result["Q2"], quantile_turnover(quantiles, 2).reindex(result.index),
+                                       check_names=False)

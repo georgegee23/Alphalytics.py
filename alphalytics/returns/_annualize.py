@@ -44,11 +44,11 @@ def _require_calendar_index(index: pd.Index) -> None:
     if not isinstance(index, pd.DatetimeIndex):
         raise TypeError(
             "annualize='calendar' needs a DatetimeIndex. "
-            "Convert it with rets.index = pd.to_datetime(rets.index)."
+            "Convert it with returns.index = pd.to_datetime(returns.index)."
         )
     if not index.is_monotonic_increasing:
         raise ValueError(
-            "annualize='calendar' needs dates in ascending order. Sort with rets.sort_index()."
+            "annualize='calendar' needs dates in ascending order. Sort with returns.sort_index()."
         )
 
 
