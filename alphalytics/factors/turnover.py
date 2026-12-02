@@ -2,6 +2,8 @@
 import pandas as pd
 import numpy as np
 
+from alphalytics._deprecation import deprecated_alias
+
 
 # ============== TURNOVER ANALYSIS ============== #
 
@@ -57,7 +59,7 @@ def compute_factor_autocorr(factor_ts: pd.DataFrame, max_lag: int):
     return autocorr_series
 
 
-def compute_quantile_turnover(quantiles:pd.DataFrame, target_quantile) -> pd.Series:
+def _single_quantile_turnover(quantiles:pd.DataFrame, target_quantile) -> pd.Series:
 
     """
     Turnover of one quantile from the previous date to this one.
@@ -92,7 +94,7 @@ def compute_quantile_turnover(quantiles:pd.DataFrame, target_quantile) -> pd.Ser
     return turnover.where(has_history)
 
 
-def compute_quantiles_turnover(quantiles: pd.DataFrame) -> pd.DataFrame:
+def _all_quantiles_turnover(quantiles: pd.DataFrame) -> pd.DataFrame:
     """
     Compute turnover rates for all quantiles in a DataFrame, proportion of holdings that changed quantiles.
 
@@ -112,7 +114,7 @@ def compute_quantiles_turnover(quantiles: pd.DataFrame) -> pd.DataFrame:
     for q in quantile_list:
         try:
             # Calculate turnover for each quantile with error handling
-            turnover_series = compute_quantile_turnover(quantiles, target_quantile=q)
+            turnover_series = _single_quantile_turnover(quantiles, target_quantile=q)
 
             # Handle empty results and division by zero cases
             if not turnover_series.empty:
@@ -127,3 +129,32 @@ def compute_quantiles_turnover(quantiles: pd.DataFrame) -> pd.DataFrame:
     quantiles_turnover_df.columns = turnover_dict.keys()
 
     return quantiles_turnover_df
+
+
+def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
+    """
+    Turnover of quantile membership from each date to the next.
+
+    Turnover is ``1 - |intersection| / |union|`` of the names in a quantile
+    on two consecutive dates, so names that enter count as well as names
+    that leave. The first date is NaN, as is a date when nobody is in the
+    quantile on either side.
+
+    Args:
+        quantiles: Quantile labels, one row per date and one column per asset.
+        quantile: The label to follow (e.g. 1). ``None`` (default) gives
+            every quantile present in ``quantiles``.
+
+    Returns:
+        pd.Series for one quantile; for ``None``, a DataFrame with columns
+        "Q1", "Q2", ... and the dates on which any quantile has a value.
+    """
+    if quantile is None:
+        return _all_quantiles_turnover(quantiles)
+    return _single_quantile_turnover(quantiles, quantile)
+
+
+# Old names, kept working with a FutureWarning.
+compute_quantile_turnover = deprecated_alias(
+    quantile_turnover, "compute_quantile_turnover", target_quantile="quantile")
+compute_quantiles_turnover = deprecated_alias(quantile_turnover, "compute_quantiles_turnover")

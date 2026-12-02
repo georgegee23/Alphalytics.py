@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalytics.returns.risk import (
-    annual_std,
+from alphalytics.returns import (
+    annualized_volatility,
     downside_variance,
     to_drawdowns,
     max_drawdown,
@@ -19,12 +19,12 @@ from alphalytics.returns.risk import (
 
 class TestAnnualStd:
     def test_basic(self, returns_df):
-        result = annual_std(returns_df, periods_per_year=12)
+        result = annualized_volatility(returns_df, periods_per_year=12)
         assert isinstance(result, pd.Series)
         assert (result > 0).all()
 
     def test_flat_returns_near_zero(self, flat_returns):
-        result = annual_std(flat_returns, periods_per_year=12)
+        result = annualized_volatility(flat_returns, periods_per_year=12)
         assert np.allclose(result, 0, atol=1e-10)
 
 

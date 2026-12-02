@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalytics.returns.metrics import compounded_ann_return
-from alphalytics.returns.risk import cvar, max_drawdown, ulcer_index
+from alphalytics.returns import annualized_return_since_inception
+from alphalytics.returns import cvar, max_drawdown, ulcer_index
 from alphalytics.returns.ratios import (
     sharpe_ratio,
     sortino_ratio,
@@ -13,7 +13,7 @@ from alphalytics.returns.ratios import (
     martin_ratio,
     starr,
 )
-from alphalytics.returns.relative import omega_ratio
+from alphalytics.returns import omega_ratio
 
 
 class TestCalendarRatios:
@@ -25,14 +25,14 @@ class TestCalendarRatios:
 
     def test_calmar_uses_calendar_return(self):
         rets = self._with_base_row()
-        expected = compounded_ann_return(rets, annualize="calendar") / abs(max_drawdown(rets))
+        expected = annualized_return_since_inception(rets, annualize="calendar") / abs(max_drawdown(rets))
         assert calmar_ratio(rets, annualize="calendar") == pytest.approx(expected)
 
     def test_martin_annualizes_rfr_over_the_same_days(self):
         rets = self._with_base_row()
         rfr = 0.002
         exponent = 24 * 365.25 / 730
-        expected = (compounded_ann_return(rets, annualize="calendar")
+        expected = (annualized_return_since_inception(rets, annualize="calendar")
                     - ((1 + rfr) ** exponent - 1)) / ulcer_index(rets)
         assert martin_ratio(rets, rfr=rfr, annualize="calendar") == pytest.approx(expected)
 
@@ -95,7 +95,7 @@ class TestCalmarRatio:
         assert result.isna().all(), "Zero max-drawdown should give NaN, not inf"
 
     def test_uses_compounded_return(self, alternating_monthly_returns):
-        ann = compounded_ann_return(alternating_monthly_returns, periods_per_year=12)
+        ann = annualized_return_since_inception(alternating_monthly_returns, periods_per_year=12)
         mdd = abs(max_drawdown(alternating_monthly_returns))
         assert ann == pytest.approx((1.08 ** 6) - 1)
         assert calmar_ratio(alternating_monthly_returns, periods_per_year=12) == pytest.approx(ann / mdd)

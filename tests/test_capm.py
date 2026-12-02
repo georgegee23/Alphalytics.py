@@ -4,10 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalytics.returns.capm import (
+from alphalytics.returns import (
     beta,
     bull_bear_beta,
-    compute_capm,
+    capm_table,
     rolling_beta,
 )
 
@@ -56,24 +56,24 @@ class TestBullBearBeta:
 
 class TestComputeCAPM:
     def test_basic(self, returns_df, benchmark_series):
-        result = compute_capm(returns_df, benchmark_series, periods_per_year=12)
+        result = capm_table(returns_df, benchmark_series, periods_per_year=12)
         assert isinstance(result, pd.DataFrame)
         assert "Beta" in result.columns
         assert "Annualized Alpha" in result.columns
         assert len(result) == 2
 
     def test_zero_variance_benchmark(self, returns_df, flat_benchmark):
-        result = compute_capm(returns_df, flat_benchmark, periods_per_year=12)
+        result = capm_table(returns_df, flat_benchmark, periods_per_year=12)
         assert result["Beta"].isna().all(), "Flat benchmark → NaN beta"
 
     def test_no_benchmark_uses_mean(self, returns_df):
-        result = compute_capm(returns_df, periods_per_year=12)
+        result = capm_table(returns_df, periods_per_year=12)
         assert isinstance(result, pd.DataFrame)
 
     def test_empty_raises(self, monthly_index):
         empty_df = pd.DataFrame(index=monthly_index[:0], columns=["A"])
         with pytest.raises(ValueError):
-            compute_capm(empty_df)
+            capm_table(empty_df)
 
 
 class TestRollingBeta:

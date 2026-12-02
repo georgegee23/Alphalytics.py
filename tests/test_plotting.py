@@ -12,10 +12,10 @@ from alphalytics.plotting.performance import (
     plot_capture_hit_rate, plot_risk_return, plot_sortino,
     plot_cumulative_performance, plot_trailing_performance,
 )
-from alphalytics.returns.aggregators import performance_table
-from alphalytics.returns.metrics import ann_return_common_si
+from alphalytics.returns import performance_table
+from alphalytics.returns import annualized_return_common_inception
 from alphalytics.returns.ratios import sharpe_ratio, sortino_ratio
-from alphalytics.returns.risk import annual_std
+from alphalytics.returns import annualized_volatility
 
 
 @pytest.fixture
@@ -171,8 +171,8 @@ class TestRiskReturnSlope:
         rets = pd.DataFrame(rng.normal(0.008, 0.04, (60, 2)), index=idx, columns=["S", "B"])
         fig, ax = plot_risk_return(rets, return_method="geometric")
         try:
-            exp_ret = ann_return_common_si(rets, periods_per_year=12)
-            exp_vol = annual_std(rets, periods_per_year=12)
+            exp_ret = annualized_return_common_inception(rets, periods_per_year=12)
+            exp_vol = annualized_volatility(rets, periods_per_year=12)
             for i, col in enumerate(rets.columns):
                 x, y = ax.collections[i].get_offsets()[0]
                 assert x == pytest.approx(exp_vol[col])
@@ -190,7 +190,7 @@ class TestRiskReturnSlope:
         fig, ax = plot_risk_return(rets, return_method="geometric")
         try:
             x, _ = ax.collections[1].get_offsets()[0]
-            assert x == pytest.approx(annual_std(rets["B"].iloc[12:], periods_per_year=12))
+            assert x == pytest.approx(annualized_volatility(rets["B"].iloc[12:], periods_per_year=12))
         finally:
             plt.close(fig)
 
@@ -205,7 +205,7 @@ class TestRiskReturnSlope:
         rets.iloc[0] = np.nan  # base-date row
         fig, ax = plot_risk_return(rets, return_method="geometric", annualize="calendar")
         try:
-            exp_ret = ann_return_common_si(rets, annualize="calendar")
+            exp_ret = annualized_return_common_inception(rets, annualize="calendar")
             for i, col in enumerate(rets.columns):
                 _, y = ax.collections[i].get_offsets()[0]
                 assert y == pytest.approx(exp_ret[col])

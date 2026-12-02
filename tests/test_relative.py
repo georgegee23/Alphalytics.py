@@ -4,21 +4,21 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalytics.returns.relative import (
+from alphalytics.returns import (
     hit_rate,
     bull_hit_rate,
     bear_hit_rate,
     win_loss_ratio,
     active_return,
-    active_risk,
+    tracking_error,
     information_ratio,
     rolling_information_ratio,
     rolling_active_return,
     rolling_hit_rate,
-    hit_rates,
+    hit_rate_table,
     up_capture,
     down_capture,
-    capture_ratios,
+    capture_table,
 )
 
 
@@ -104,18 +104,18 @@ class TestActiveReturn:
 
 class TestActiveRisk:
     def test_basic(self, returns_df, benchmark_series):
-        result = active_risk(returns_df["StratA"], benchmark_series)
+        result = tracking_error(returns_df["StratA"], benchmark_series)
         assert isinstance(result, float)
         assert result >= 0
 
     def test_identical_returns_zero(self, benchmark_series):
-        result = active_risk(benchmark_series, benchmark_series)
+        result = tracking_error(benchmark_series, benchmark_series)
         assert result == 0.0
 
     def test_too_few_obs(self, monthly_index):
         single = pd.Series([0.01], index=monthly_index[:1])
         bench = pd.Series([0.02], index=monthly_index[:1])
-        result = active_risk(single, bench)
+        result = tracking_error(single, bench)
         assert np.isnan(result)
 
 
@@ -135,19 +135,21 @@ class TestRollingIR:
         assert isinstance(result, pd.DataFrame)
 
     def test_series_input(self, returns_df, benchmark_series):
+        # Series in, Series out -- the same as every other rolling function.
         result = rolling_information_ratio(returns_df["StratA"], benchmark_series, window=12)
-        assert isinstance(result, pd.DataFrame)
+        assert isinstance(result, pd.Series)
+        assert result.name == "StratA"
 
 
 class TestHitRates:
     def test_basic(self, returns_df, benchmark_series):
-        result = hit_rates(returns_df, benchmark_series)
+        result = hit_rate_table(returns_df, benchmark_series)
         assert isinstance(result, pd.DataFrame)
         assert "Hit Rate" in result.columns
 
     def test_wrong_types(self, returns_df, benchmark_series):
         with pytest.raises(TypeError):
-            hit_rates(returns_df["StratA"], benchmark_series)
+            hit_rate_table(returns_df["StratA"], benchmark_series)
 
 
 class TestCaptureRatios:
@@ -160,7 +162,7 @@ class TestCaptureRatios:
         assert isinstance(result, pd.Series)
 
     def test_capture_ratios_table(self, returns_df, benchmark_series):
-        result = capture_ratios(returns_df, benchmark_series)
+        result = capture_table(returns_df, benchmark_series)
         assert isinstance(result, pd.DataFrame)
         assert "Up Capture" in result.columns
         assert "Down Capture" in result.columns
@@ -176,7 +178,7 @@ class TestCaptureRatios:
             "Convex": np.where(bench > 0, 0.3 * bench, -0.2 * bench),
             "Index": bench.to_numpy(),
         }, index=idx)
-        table = capture_ratios(frame, bench)
+        table = capture_table(frame, bench)
         assert table.loc["Convex", "Down Capture"] < 0
         assert np.isnan(table.loc["Convex", "Overall Capture"])
         assert table.loc["Convex", "Spread"] > 0

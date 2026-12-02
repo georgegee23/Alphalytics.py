@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalytics.returns.aggregators import performance_table, evaluate_asymmetry
+from alphalytics.returns import performance_table, asymmetry_table
 
 
 def test_quarterly_one_month_column_is_nan():
@@ -92,6 +92,6 @@ def test_negative_down_capture_has_no_overall_capture():
     idx = pd.date_range("2020-01-31", periods=24, freq="ME")
     bench = pd.Series([0.03, -0.02] * 12, index=idx, name="Bench")
     convex = pd.Series(np.where(bench > 0, 0.3 * bench, -0.2 * bench), index=idx, name="Convex")
-    table = evaluate_asymmetry(convex, bench)
+    table = asymmetry_table(convex, bench)
     assert table.loc["Convex", "Down Capture"] < 0
     assert np.isnan(table.loc["Convex", "Overall Capture"])

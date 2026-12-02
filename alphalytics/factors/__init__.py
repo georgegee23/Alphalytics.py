@@ -6,7 +6,8 @@ from .quantiles import (
 )
 
 from .turnover import (
-    calculate_autocorrelation, compute_factor_autocorr,
+    calculate_autocorrelation, compute_factor_autocorr, quantile_turnover,
+    # Old names, kept working with a FutureWarning when called.
     compute_quantile_turnover, compute_quantiles_turnover,
 )
 

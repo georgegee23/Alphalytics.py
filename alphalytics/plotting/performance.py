@@ -12,12 +12,16 @@ import matplotlib.lines as mlines
 import seaborn as sns
 from scipy import stats as _sp_stats
 
-from alphalytics.returns.relative import (capture_ratios, hit_rate, rolling_information_ratio,
-                                          rolling_active_return,
-                                          win_loss_ratio, bull_win_loss_ratio, bear_win_loss_ratio)
-from alphalytics.returns.metrics import annualized_rolling_return, ann_return_common_si
-from alphalytics.returns.risk import ann_downside_deviation, ann_upside_deviation, annual_std, vol_of_vol
-from alphalytics.returns.capm import compute_capm
+from alphalytics._deprecation import renamed_arguments
+from alphalytics.returns.benchmark import capm_table
+from alphalytics.returns.capture import capture_table
+from alphalytics.returns.consistency import (hit_rate, win_loss_ratio, bull_win_loss_ratio,
+                                             bear_win_loss_ratio)
+from alphalytics.returns.performance import annualized_return_common_inception
+from alphalytics.returns.rolling import (rolling_annualized_return, rolling_active_return,
+                                         rolling_information_ratio)
+from alphalytics.returns.volatility import (annualized_downside_deviation, annualized_upside_deviation,
+                                            annualized_volatility, vol_of_vol)
 from alphalytics.utils import _infer_periods_per_year
 
 
@@ -43,13 +47,13 @@ def plot_growth(returns: pd.DataFrame, initial_value: int = 100,
         The matplotlib Figure and Axes objects for further customization.
     """
 
-    cumgrowth = (returns + 1).cumprod() * initial_value
+    growth = (returns + 1).cumprod() * initial_value
 
     fig, ax = plt.subplots(figsize=figsize)
 
-    for col in cumgrowth.columns:
+    for col in growth.columns:
         alpha = 0.3 if highlight and col != highlight else 1.0
-        ax.plot(cumgrowth.index, cumgrowth[col], label=col, alpha=alpha)
+        ax.plot(growth.index, growth[col], label=col, alpha=alpha)
 
     ax.yaxis.set_major_formatter(mtick.FuncFormatter(lambda x, _: f"${x:,.0f}"))
     ax.legend(loc="best")
@@ -75,9 +79,9 @@ def plot_cumulative_performance(returns: pd.DataFrame, title: str = None, period
     Returns:
         The matplotlib Figure and a tuple of the three Axes.
     """
-    from alphalytics.returns.aggregators import performance_table
+    from alphalytics.returns.tables import performance_table
 
-    font_size, width = 10, 0.8
+    fontsize, width = 10, 0.8
 
     # Calculate cumulative growth
     cumulative_growth = (returns + 1).cumprod()
@@ -87,13 +91,13 @@ def plot_cumulative_performance(returns: pd.DataFrame, title: str = None, period
                                        gridspec_kw={'height_ratios': [1.5, 1, 1]})
 
     # --- Plot 1: Cumulative Growth ---
-    cumulative_growth.plot(ax=ax1, xlabel="", title="Quantile Growth of $1", fontsize=font_size)
+    cumulative_growth.plot(ax=ax1, xlabel="", title="Quantile Growth of $1", fontsize=fontsize)
     ax1.yaxis.set_major_formatter(mtick.StrMethodFormatter('${x:,.0f}'))
     ax1.legend(ncols=5, loc='upper left')
 
     # --- Plot 2: Cumulative Returns Bar Chart ---
     (cumulative_growth.iloc[-1] - 1).plot(kind="bar", ax=ax2, width=width,
-                                        title="Quantile Cumulative Return", fontsize = font_size)
+                                        title="Quantile Cumulative Return", fontsize = fontsize)
     ax2.yaxis.set_major_formatter(mtick.PercentFormatter(1))
     for container in ax2.containers:
         ax2.bar_label(container, fmt='{:,.0%}', label_type='edge')
@@ -136,8 +140,9 @@ def plot_cumulative_performance(returns: pd.DataFrame, title: str = None, period
     return fig, (ax1, ax2, ax3)
 
 
+@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
-                     periods_per_year=None, title="Risk-Return Analysis", fig_size=(3, 3), font_size=6,
+                     periods_per_year=None, title="Risk-Return Analysis", figsize=(3, 3), fontsize=6,
                      legend_names=None, colors=None,
                      anchor_zero: bool = True, xlim=None, ylim=None,
                      return_method: str = "arithmetic",
@@ -150,8 +155,8 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
                  Include the benchmark as a column in the DataFrame.
         periods_per_year: inferred from the index if None.
         title: Plot title.
-        fig_size: Figure dimensions in inches.
-        font_size: Base font size for title, axis labels, ticks, and legend.
+        figsize: Figure dimensions in inches.
+        fontsize: Base font size for title, axis labels, ticks, and legend.
         legend_names: list of labels. Defaults to column/series names.
         colors: list of colors. If None, uses the active matplotlib style cycle.
         anchor_zero: If True (default), frame the x-axis from 0, force the
@@ -166,12 +171,12 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
             year, each series over its own history. The slope from the origin
             to each point is then the Sharpe ratio at a risk-free rate of zero.
             ``"geometric"``: the compounded annualized return over the
-            periods every series shares (``ann_return_common_si``), with
+            periods every series shares (``annualized_return_common_inception``), with
             volatility measured over those same periods. Use it when the chart
             sits beside a performance table, so the dots match the table's
             return and volatility figures.
         annualize: Geometric return only: ``"periods"`` (default) or
-            ``"calendar"``, passed to ``ann_return_common_si``. Match the
+            ``"calendar"``, passed to ``annualized_return_common_inception``. Match the
             table's setting so the dots agree with its SI column.
         start: Calendar method only: base date of the common period.
 
@@ -216,28 +221,28 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
         # Pass the full frame: in calendar mode the row before the common
         # period is its base date, and dropping rows first would lose it.
         common = df.dropna()
-        all_rets = [float(v) for v in ann_return_common_si(
+        all_rets = [float(v) for v in annualized_return_common_inception(
             df, periods_per_year=periods_per_year, annualize=annualize, start=start)]
-        all_risks = [float(v) for v in annual_std(common, periods_per_year=periods_per_year)]
+        all_risks = [float(v) for v in annualized_volatility(common, periods_per_year=periods_per_year)]
     else:
         # Slope is sharpe_ratio at a zero risk-free rate:
         # y / x = (mean * N) / (sample_std * sqrt(N)) = mean / sample_std * sqrt(N).
         for col in df.columns:
             series = df[col].dropna()
             all_rets.append(float(series.mean()) * periods_per_year)
-            all_risks.append(float(annual_std(series, periods_per_year=periods_per_year)))
+            all_risks.append(float(annualized_volatility(series, periods_per_year=periods_per_year)))
 
     # 6. Create the Plot
-    fig, ax = plt.subplots(figsize=fig_size)
+    fig, ax = plt.subplots(figsize=figsize)
 
     for i, (risk, ret) in enumerate(zip(all_risks, all_rets)):
         color = colors[i] if colors is not None else None
         ax.scatter(risk, ret, color=color, s=150, label=legend_names[i], zorder=5, edgecolors='black')
 
     # 7. Styling and formatting
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
-    ax.set_xlabel('Annualized Risk (Volatility)', fontsize=font_size)
-    ax.set_ylabel('Annualized Return', fontsize=font_size)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
+    ax.set_xlabel('Annualized Risk (Volatility)', fontsize=fontsize)
+    ax.set_ylabel('Annualized Return', fontsize=fontsize)
 
     ax.grid(True, linestyle='--', alpha=0.6)
     if anchor_zero:
@@ -271,17 +276,18 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
 
     ax.xaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
     ax.yaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
-    ax.tick_params(axis='both', labelsize=font_size)
+    ax.tick_params(axis='both', labelsize=fontsize)
 
-    plt.legend(loc='upper left', fontsize=font_size)
+    plt.legend(loc='upper left', fontsize=fontsize)
     plt.tight_layout()
 
     return fig, ax
 
 
+@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
                  mar: float = 0.0, periods_per_year=None,
-                 title="Sortino Risk-Return Analysis", fig_size=(3, 3), font_size=6,
+                 title="Sortino Risk-Return Analysis", figsize=(3, 3), fontsize=6,
                  legend_names=None, colors=None,
                  anchor_zero: bool = True, xlim=None, ylim=None):
     """
@@ -299,8 +305,8 @@ def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
              contribute to downside deviation. Defaults to 0.0.
         periods_per_year: inferred from the index if None.
         title: Plot title.
-        fig_size: Figure dimensions in inches.
-        font_size: Base font size for title, axis labels, ticks, and legend.
+        figsize: Figure dimensions in inches.
+        fontsize: Base font size for title, axis labels, ticks, and legend.
         legend_names: list of labels. Defaults to column/series names.
         colors: list of colors. If None, uses the active matplotlib style cycle.
         anchor_zero: If True (default), frame the x-axis from 0, force the
@@ -336,19 +342,19 @@ def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
     for col in df.columns:
         series = df[col].dropna()
         ann_ret = float(series.mean() - mar) * periods_per_year
-        downside = float(ann_downside_deviation(series, mar=mar, periods_per_year=periods_per_year))
+        downside = float(annualized_downside_deviation(series, mar=mar, periods_per_year=periods_per_year))
         all_risks.append(downside)
         all_rets.append(ann_ret)
 
-    fig, ax = plt.subplots(figsize=fig_size)
+    fig, ax = plt.subplots(figsize=figsize)
 
     for i, (risk, ret) in enumerate(zip(all_risks, all_rets)):
         color = colors[i] if colors is not None else None
         ax.scatter(risk, ret, color=color, s=150, label=legend_names[i], zorder=5, edgecolors='black')
 
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
-    ax.set_xlabel('Annualized Downside Deviation', fontsize=font_size)
-    ax.set_ylabel('Annualized Excess Return', fontsize=font_size)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
+    ax.set_xlabel('Annualized Downside Deviation', fontsize=fontsize)
+    ax.set_ylabel('Annualized Excess Return', fontsize=fontsize)
 
     ax.grid(True, linestyle='--', alpha=0.6)
     if anchor_zero:
@@ -382,17 +388,18 @@ def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
 
     ax.xaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
     ax.yaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
-    ax.tick_params(axis='both', labelsize=font_size)
+    ax.tick_params(axis='both', labelsize=fontsize)
 
-    plt.legend(loc='upper left', fontsize=font_size)
+    plt.legend(loc='upper left', fontsize=fontsize)
     plt.tight_layout()
 
     return fig, ax
 
 
+@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
                    mar: float = 0.0, periods_per_year=None,
-                   title="Upside vs Downside Deviation", fig_size=(3, 3), font_size=6,
+                   title="Upside vs Downside Deviation", figsize=(3, 3), fontsize=6,
                    legend_names=None, colors=None,
                    anchor_zero: bool = True, xlim=None, ylim=None):
     """
@@ -410,8 +417,8 @@ def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
              from downside. Defaults to 0.0.
         periods_per_year: Inferred from the index if None.
         title: Plot title.
-        fig_size: Figure dimensions in inches.
-        font_size: Base font size for title, axis labels, ticks, and legend.
+        figsize: Figure dimensions in inches.
+        fontsize: Base font size for title, axis labels, ticks, and legend.
         legend_names: List of labels. Defaults to column/series names.
         colors: List of colors. If None, uses the active matplotlib style cycle.
         anchor_zero: If True (default), frame both axes from 0 and draw zero
@@ -445,19 +452,19 @@ def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
     all_dn, all_up = [], []
     for col in df.columns:
         series = df[col].dropna()
-        all_dn.append(float(ann_downside_deviation(series, mar=mar, periods_per_year=periods_per_year)))
-        all_up.append(float(ann_upside_deviation(series, mar=mar, periods_per_year=periods_per_year)))
+        all_dn.append(float(annualized_downside_deviation(series, mar=mar, periods_per_year=periods_per_year)))
+        all_up.append(float(annualized_upside_deviation(series, mar=mar, periods_per_year=periods_per_year)))
 
-    fig, ax = plt.subplots(figsize=fig_size)
+    fig, ax = plt.subplots(figsize=figsize)
 
     for i, (dn, up) in enumerate(zip(all_dn, all_up)):
         color = colors[i] if colors is not None else None
         ax.scatter(dn, up, color=color, s=150, label=legend_names[i],
             zorder=5, edgecolors='black')
 
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
-    ax.set_xlabel('Annualized Downside Deviation', fontsize=font_size)
-    ax.set_ylabel('Annualized Upside Deviation', fontsize=font_size)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
+    ax.set_xlabel('Annualized Downside Deviation', fontsize=fontsize)
+    ax.set_ylabel('Annualized Upside Deviation', fontsize=fontsize)
 
     ax.grid(True, linestyle='--', alpha=0.6)
     if anchor_zero:
@@ -490,17 +497,18 @@ def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
 
     ax.xaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
     ax.yaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
-    ax.tick_params(axis='both', labelsize=font_size)
+    ax.tick_params(axis='both', labelsize=fontsize)
 
-    plt.legend(loc='upper left', fontsize=font_size)
+    plt.legend(loc='upper left', fontsize=fontsize)
     plt.tight_layout()
 
     return fig, ax
 
 
+@renamed_arguments(fig_size="figsize", font_size="fontsize")
 def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
                            window: int = 36, periods_per_year=None, normalized: bool = True,
-                           title="Risk Stability: Vol-of-Vol", fig_size=(3, 3), font_size=6,
+                           title="Risk Stability: Vol-of-Vol", figsize=(3, 3), fontsize=6,
                            legend_names=None, colors=None,
                            anchor_zero: bool = True, xlim=None, ylim=None):
     """
@@ -519,8 +527,8 @@ def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
         periods_per_year: Inferred from the index if None.
         normalized: If True, y is std(sigma_t) / mean(sigma_t). Defaults to True.
         title: Plot title.
-        fig_size: Figure dimensions in inches.
-        font_size: Base font size for title, axis labels, ticks, and legend.
+        figsize: Figure dimensions in inches.
+        fontsize: Base font size for title, axis labels, ticks, and legend.
         legend_names: List of labels. Defaults to column/series names.
         colors: List of colors. If None, uses the active matplotlib style cycle.
         anchor_zero: If True (default), frame both axes from 0 and draw zero
@@ -554,21 +562,21 @@ def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
     all_vol, all_vov = [], []
     for col in df.columns:
         series = df[col].dropna()
-        all_vol.append(float(annual_std(series, periods_per_year=periods_per_year)))
+        all_vol.append(float(annualized_volatility(series, periods_per_year=periods_per_year)))
         all_vov.append(float(vol_of_vol(series, window=window,
             periods_per_year=periods_per_year, normalized=normalized)))
 
-    fig, ax = plt.subplots(figsize=fig_size)
+    fig, ax = plt.subplots(figsize=figsize)
 
     for i, (vol, vov) in enumerate(zip(all_vol, all_vov)):
         color = colors[i] if colors is not None else None
         ax.scatter(vol, vov, color=color, s=150, label=legend_names[i],
             zorder=5, edgecolors='black')
 
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
-    ax.set_xlabel('Annualized Volatility', fontsize=font_size)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
+    ax.set_xlabel('Annualized Volatility', fontsize=fontsize)
     ax.set_ylabel('Vol of Vol (CV)' if normalized else 'Vol of Vol (Ann.)',
-        fontsize=font_size)
+        fontsize=fontsize)
 
     ax.grid(True, linestyle='--', alpha=0.6)
     if anchor_zero:
@@ -600,9 +608,9 @@ def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
 
     ax.xaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
     ax.yaxis.set_major_formatter(mtick.FuncFormatter(percentage_formatter))
-    ax.tick_params(axis='both', labelsize=font_size)
+    ax.tick_params(axis='both', labelsize=fontsize)
 
-    plt.legend(loc='upper left', fontsize=font_size)
+    plt.legend(loc='upper left', fontsize=fontsize)
     plt.tight_layout()
 
     return fig, ax
@@ -906,19 +914,20 @@ def plot_xy_symmetric(data: pd.DataFrame, figsize=(3, 3), title=None, fontsize=6
     return fig, ax
 
 
-def plot_capture_ratios(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_capture_ratios(returns: pd.DataFrame, benchmark: pd.Series,
                         figsize=(3, 3), colors=None, title='Up vs. Down Market Capture',
                         fontsize=7, markers=['o']):
                         
     """High-level wrapper that calculates and plots Up/Down Capture ratios.
 
-    Bridges ``capture_ratios()`` and ``plot_xy_symmetric()`` to generate a
+    Bridges ``capture_table()`` and ``plot_xy_symmetric()`` to generate a
     complete capture ratio scatter plot directly from raw periodic returns.
 
     Args:
-        strategy_returns: Periodic returns of the strategies. Each column
+        returns: Periodic returns of the strategies. Each column
             should represent a distinct strategy or asset.
-        benchmark_returns: Periodic returns of the benchmark to calculate
+        benchmark: Periodic returns of the benchmark to calculate
             the capture against.
         figsize: The dimensions (width, height) of the figure in inches.
         colors: Color palette or list of colors. If None, Seaborn's default
@@ -933,14 +942,14 @@ def plot_capture_ratios(strategy_returns: pd.DataFrame, benchmark_returns: pd.Se
 
     Example:
         >>> fig, ax = plot_capture_ratios(
-        ...     strategy_returns=my_funds_df,
-        ...     benchmark_returns=sp500_series,
+        ...     returns=my_funds_df,
+        ...     benchmark=sp500_series,
         ...     title="Manager Capture Analysis"
         ... )
     """
 
     # Compute Capture Dataframe
-    captures_df = capture_ratios(strategy_returns, benchmark_returns)[["Up Capture", "Down Capture"]]
+    captures_df = capture_table(returns, benchmark)[["Up Capture", "Down Capture"]]
 
     # Plot Capture DataFrame
     fig, ax = plot_xy_symmetric(data=captures_df,
@@ -954,15 +963,16 @@ def plot_capture_ratios(strategy_returns: pd.DataFrame, benchmark_returns: pd.Se
     return fig, ax
 
 
-def plot_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_capture(returns: pd.DataFrame, benchmark: pd.Series,
                  figsize=(3, 3), colors=None, title='Down vs. Up Market Capture',
                  fontsize=7, markers=['o']):
     """High-level wrapper that plots Down Capture (x) vs Up Capture (y).
 
     Args:
-        strategy_returns: Periodic returns of the strategies. Each column
+        returns: Periodic returns of the strategies. Each column
             should represent a distinct strategy or asset.
-        benchmark_returns: Periodic returns of the benchmark.
+        benchmark: Periodic returns of the benchmark.
         figsize: The dimensions (width, height) of the figure in inches.
         colors: Color palette or list of colors. If None, Seaborn's default
             palette is used.
@@ -976,12 +986,12 @@ def plot_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
 
     Example:
         >>> fig, ax = plot_capture(
-        ...     strategy_returns=my_funds_df,
-        ...     benchmark_returns=sp500_series,
+        ...     returns=my_funds_df,
+        ...     benchmark=sp500_series,
         ... )
     """
 
-    captures_df = capture_ratios(strategy_returns, benchmark_returns)[["Down Capture", "Up Capture"]]
+    captures_df = capture_table(returns, benchmark)[["Down Capture", "Up Capture"]]
 
     fig, ax = plot_xy_symmetric(data=captures_df,
                                 figsize=figsize,
@@ -993,7 +1003,8 @@ def plot_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
     return fig, ax
 
 
-def plot_tail_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_tail_capture(returns: pd.DataFrame, benchmark: pd.Series,
                       upper: float = 0.9, lower: float = 0.1,
                       figsize=(3, 3), colors=None, title='Down vs. Up Tail Capture',
                       fontsize=7, markers=['o']):
@@ -1003,9 +1014,9 @@ def plot_tail_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Seri
     conditional mean in the benchmark's upper and lower tail regimes.
 
     Args:
-        strategy_returns: Periodic returns of the strategies. Each column
+        returns: Periodic returns of the strategies. Each column
             should represent a distinct strategy or asset.
-        benchmark_returns: Periodic returns of the benchmark.
+        benchmark: Periodic returns of the benchmark.
         upper: Upper quantile threshold on the benchmark. Defaults to 0.9.
         lower: Lower quantile threshold on the benchmark. Defaults to 0.1.
         figsize: The dimensions (width, height) of the figure in inches.
@@ -1021,17 +1032,17 @@ def plot_tail_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Seri
 
     Example:
         >>> fig, ax = plot_tail_capture(
-        ...     strategy_returns=my_funds_df,
-        ...     benchmark_returns=sp500_series,
+        ...     returns=my_funds_df,
+        ...     benchmark=sp500_series,
         ... )
     """
 
-    if isinstance(strategy_returns, pd.Series):
-        strategy_returns = strategy_returns.to_frame()
+    if isinstance(returns, pd.Series):
+        returns = returns.to_frame()
 
     rows = {}
-    for col in strategy_returns.columns:
-        df = pd.concat([strategy_returns[col], benchmark_returns], axis=1, join='inner').dropna()
+    for col in returns.columns:
+        df = pd.concat([returns[col], benchmark], axis=1, join='inner').dropna()
         if df.empty:
             rows[col] = {"Tail Down Capture": np.nan, "Tail Up Capture": np.nan}
             continue
@@ -1058,16 +1069,17 @@ def plot_tail_capture(strategy_returns: pd.DataFrame, benchmark_returns: pd.Seri
     return fig, ax
 
 
-def plot_capm(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
               periods_per_year: int = None,
               figsize=(3, 3), colors=None, title='Beta vs. Alpha',
               fontsize=7, markers=['o']):
     """High-level wrapper that calculates and plots CAPM Beta (x) vs Annualized Alpha (y).
 
     Args:
-        strategy_returns: Periodic returns of the strategies. Each column
+        returns: Periodic returns of the strategies. Each column
             should represent a distinct strategy or asset.
-        benchmark_returns: Periodic returns of the benchmark.
+        benchmark: Periodic returns of the benchmark.
         periods_per_year: Periods per year used to annualize alpha (e.g., 252
             for daily, 12 for monthly). Inferred from the returns' index when
             None (the default).
@@ -1084,12 +1096,12 @@ def plot_capm(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
 
     Example:
         >>> fig, ax = plot_capm(
-        ...     strategy_returns=my_funds_df,
-        ...     benchmark_returns=sp500_series,
+        ...     returns=my_funds_df,
+        ...     benchmark=sp500_series,
         ... )
     """
 
-    capm_df = compute_capm(strategy_returns, benchmark_returns, periods_per_year)[["Beta", "Annualized Alpha"]]
+    capm_df = capm_table(returns, benchmark, periods_per_year)[["Beta", "Annualized Alpha"]]
 
     fig, ax = plot_xy_symmetric(data=capm_df,
                                 figsize=figsize,
@@ -1102,25 +1114,26 @@ def plot_capm(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
     return fig, ax
 
 
-def plot_hit_rates(strategy_returns, benchmark_returns,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark", font_size="fontsize")
+def plot_hit_rates(returns, benchmark,
                    figsize=(3, 3),
                    title='Hit Rate',
-                   font_size=7):
+                   fontsize=7):
     """
     Calculates and plots the Batting Average (Win Rate) for Overall, Up, and Down markets.
 
     Parameters:
-    - strategy_returns, benchmark_returns: pd.Series of periodic returns.
+    - returns, benchmark: pd.Series of periodic returns.
     - figsize: Tuple (width, height).
     - title: Chart title.
-    - font_size: Base font size for labels.
+    - fontsize: Base font size for labels.
 
     Returns:
     - fig, ax: Matplotlib objects.
     """
 
     # --- 1. Calculation Logic ---
-    data = pd.concat([strategy_returns, benchmark_returns], axis=1).dropna()
+    data = pd.concat([returns, benchmark], axis=1).dropna()
     strat = data.iloc[:, 0]
     bench = data.iloc[:, 1]
 
@@ -1148,23 +1161,23 @@ def plot_hit_rates(strategy_returns, benchmark_returns,
     bars = ax.bar(results.index, results.values, color=mpl_colors[:len(results)], alpha=0.8, width=0.6)
 
     # --- 3. Styling ---
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
     ax.set_ylim(0, 1.15) 
-    ax.set_ylabel('Win Rate', fontsize=font_size)
+    ax.set_ylabel('Win Rate', fontsize=fontsize)
 
     ax.yaxis.set_major_formatter(mtick.PercentFormatter(1.0))
 
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
 
-    ax.tick_params(axis='x', labelsize=font_size)
-    ax.tick_params(axis='y', labelsize=font_size)
+    ax.tick_params(axis='x', labelsize=fontsize)
+    ax.tick_params(axis='y', labelsize=fontsize)
 
     for bar in bars:
         height = bar.get_height()
         ax.text(bar.get_x() + bar.get_width()/2., height + 0.02,
                 f'{height:.0%}',
-                ha='center', va='bottom', fontsize=font_size+2, fontweight='bold')
+                ha='center', va='bottom', fontsize=fontsize+2, fontweight='bold')
 
     # --- 4. Add 50% "Coin Flip" Line ---
     ax.axhline(0.5, color='gray', linestyle='--', alpha=0.3, linewidth=0.5)
@@ -1174,10 +1187,11 @@ def plot_hit_rates(strategy_returns, benchmark_returns,
     return fig, ax
 
 
-def plot_win_loss(strategy_returns, benchmark_returns,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark", font_size="fontsize")
+def plot_win_loss(returns, benchmark,
                   figsize=(3, 3),
                   title='Win/Loss Ratio',
-                  font_size=7):
+                  fontsize=7):
     """
     Calculates and plots the Win/Loss Ratio for Overall, Up, and Down markets.
 
@@ -1186,10 +1200,10 @@ def plot_win_loss(strategy_returns, benchmark_returns,
     are larger than losses on average.
 
     Parameters:
-    - strategy_returns, benchmark_returns: pd.Series of periodic returns.
+    - returns, benchmark: pd.Series of periodic returns.
     - figsize: Tuple (width, height).
     - title: Chart title.
-    - font_size: Base font size for labels.
+    - fontsize: Base font size for labels.
 
     Returns:
     - fig, ax: Matplotlib objects.
@@ -1197,9 +1211,9 @@ def plot_win_loss(strategy_returns, benchmark_returns,
 
     # --- 1. Calculation Logic ---
     results = pd.Series(
-        [win_loss_ratio(strategy_returns, benchmark_returns),
-         bull_win_loss_ratio(strategy_returns, benchmark_returns),
-         bear_win_loss_ratio(strategy_returns, benchmark_returns)],
+        [win_loss_ratio(returns, benchmark),
+         bull_win_loss_ratio(returns, benchmark),
+         bear_win_loss_ratio(returns, benchmark)],
         index=["Overall", "Up Market", "Down Market"]
     )
 
@@ -1210,22 +1224,22 @@ def plot_win_loss(strategy_returns, benchmark_returns,
     bars = ax.bar(results.index, results.values, color=mpl_colors[:len(results)], alpha=0.8, width=0.6)
 
     # --- 3. Styling ---
-    ax.set_title(title, fontsize=font_size+3, fontweight='bold', pad=5)
+    ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
     y_max = max(results.max() * 1.3, 1.5)
     ax.set_ylim(0, y_max)
-    ax.set_ylabel('Win/Loss Ratio', fontsize=font_size)
+    ax.set_ylabel('Win/Loss Ratio', fontsize=fontsize)
 
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
 
-    ax.tick_params(axis='x', labelsize=font_size)
-    ax.tick_params(axis='y', labelsize=font_size)
+    ax.tick_params(axis='x', labelsize=fontsize)
+    ax.tick_params(axis='y', labelsize=fontsize)
 
     for bar in bars:
         height = bar.get_height()
         ax.text(bar.get_x() + bar.get_width()/2., height + (y_max * 0.02),
                 f'{height:.2f}x',
-                ha='center', va='bottom', fontsize=font_size+2, fontweight='bold')
+                ha='center', va='bottom', fontsize=fontsize+2, fontweight='bold')
 
     # --- 4. Add 1.0 "Break Even" Line ---
     ax.axhline(1.0, color='gray', linestyle='--', alpha=0.3, linewidth=0.5)
@@ -1235,7 +1249,8 @@ def plot_win_loss(strategy_returns, benchmark_returns,
     return fig, ax
 
 
-def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", fig_size=(8.25, 3),
+@renamed_arguments(fig_size="figsize")
+def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", figsize=(8.25, 3),
               stacked=True, ylim_pad=(0.95, 1.02), tick_fontsize=7, y_fmt=None,
               colors: Union[List[str], str] = None, **kwargs):
     """
@@ -1255,7 +1270,7 @@ def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", fig_size=(8.25,
         ymin = data.min() * (ylim_pad[1] if data.min() < 0 else ylim_pad[0])
         ymax = data.max() * ylim_pad[1]
 
-    fig, ax = plt.subplots(figsize=fig_size)
+    fig, ax = plt.subplots(figsize=figsize)
 
     # Passed **kwargs directly to the pandas plot method
     data.plot(kind=kind, ax=ax, xlabel="", ylim=(ymin, ymax),
@@ -1287,7 +1302,8 @@ def plot_area(data: Union[pd.Series, pd.DataFrame], kind="area", fig_size=(8.25,
 
 
 
-def plot_rolling_overunder(strategy_returns: pd.Series, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_rolling_overunder(returns: pd.Series, benchmark: pd.Series,
     window: int = 12, figsize: tuple = (10, 8)) -> tuple[plt.Figure, plt.Axes]:
 
     """Plot rolling over/under benchmark performance as a scatter chart.
@@ -1299,9 +1315,9 @@ def plot_rolling_overunder(strategy_returns: pd.Series, benchmark_returns: pd.Se
     statistics make relative performance easy to read at a glance.
 
     Args:
-        strategy_returns: Periodic returns for the strategy in decimal form.
+        returns: Periodic returns for the strategy in decimal form.
             The Series name is used as the display label.
-        benchmark_returns: Periodic returns for the benchmark in decimal form.
+        benchmark: Periodic returns for the benchmark in decimal form.
             The Series name is used as the display label.
         window: Rolling window size in periods.
         figsize: Figure dimensions (width, height) in inches. A square shape
@@ -1320,12 +1336,12 @@ def plot_rolling_overunder(strategy_returns: pd.Series, benchmark_returns: pd.Se
     """
 
     # Use the Series name if it exists; otherwise, fall back to the default argument
-    strategy_name = strategy_returns.name or "Strategy"
-    benchmark_name = benchmark_returns.name or "Benchmark"
+    strategy_name = returns.name or "Strategy"
+    benchmark_name = benchmark.name or "Benchmark"
 
     # 1. Fast rolling calculation
-    strat_rolling = np.exp(np.log1p(strategy_returns).rolling(window=window).sum()) - 1
-    bench_rolling = np.exp(np.log1p(benchmark_returns).rolling(window=window).sum()) - 1
+    strat_rolling = np.exp(np.log1p(returns).rolling(window=window).sum()) - 1
+    bench_rolling = np.exp(np.log1p(benchmark).rolling(window=window).sum()) - 1
 
     df = pd.concat([strat_rolling, bench_rolling], axis=1).dropna()
     df.columns = [strategy_name, benchmark_name]
@@ -1446,7 +1462,8 @@ def plot_rolling_metrics(data: Union[pd.Series, pd.DataFrame], figsize: tuple = 
     return fig, ax
 
 
-def plot_rolling_information_ratio(strategy_returns: Union[pd.Series, pd.DataFrame], benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling information ratio for one or more strategies vs a benchmark.
 
@@ -1455,9 +1472,9 @@ def plot_rolling_information_ratio(strategy_returns: Union[pd.Series, pd.DataFra
     shaded for quick visual assessment.
 
     Args:
-        strategy_returns: Periodic returns in decimal form. Series name or
+        returns: Periodic returns in decimal form. Series name or
             DataFrame column names are used as display labels.
-        benchmark_returns: Periodic returns for the benchmark in decimal
+        benchmark: Periodic returns for the benchmark in decimal
             form. The Series name is used as the display label.
         window: Rolling window size in periods.
         periods_per_year: Annualization factor. If None, inferred from
@@ -1467,11 +1484,11 @@ def plot_rolling_information_ratio(strategy_returns: Union[pd.Series, pd.DataFra
     Returns:
         The matplotlib Figure and Axes objects for further customization.
     """
-    benchmark_name = benchmark_returns.name or "Benchmark"
+    benchmark_name = benchmark.name or "Benchmark"
 
     # Compute rolling IR via the standalone function
     rolling_ir = rolling_information_ratio(
-        strategy_returns, benchmark_returns, window, periods_per_year
+        returns, benchmark, window, periods_per_year
     )
     if isinstance(rolling_ir, pd.Series):
         rolling_ir = rolling_ir.to_frame(name=rolling_ir.name or "Strategy")
@@ -1515,8 +1532,8 @@ def plot_rolling_information_ratio(strategy_returns: Union[pd.Series, pd.DataFra
     )
 
     # Title and subtitle
-    if isinstance(strategy_returns, pd.Series):
-        title = strategy_returns.name or "Strategy"
+    if isinstance(returns, pd.Series):
+        title = returns.name or "Strategy"
     else:
         title = f"Rolling {window}-Period Information Ratio"
     ax.set_title(
@@ -1533,7 +1550,8 @@ def plot_rolling_information_ratio(strategy_returns: Union[pd.Series, pd.DataFra
     return fig, ax
 
 
-def plot_rolling_active_return(strategy_returns: Union[pd.Series, pd.DataFrame], benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling annualized active return for one or more strategies vs a benchmark.
 
@@ -1542,9 +1560,9 @@ def plot_rolling_active_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     negative regions are shaded for quick visual assessment.
 
     Args:
-        strategy_returns: Periodic returns in decimal form. Series name or
+        returns: Periodic returns in decimal form. Series name or
             DataFrame column names are used as display labels.
-        benchmark_returns: Periodic returns for the benchmark in decimal
+        benchmark: Periodic returns for the benchmark in decimal
             form. The Series name is used as the display label.
         window: Rolling window size in periods.
         periods_per_year: Annualization factor. If None, inferred from
@@ -1554,11 +1572,11 @@ def plot_rolling_active_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     Returns:
         The matplotlib Figure and Axes objects for further customization.
     """
-    benchmark_name = benchmark_returns.name or "Benchmark"
+    benchmark_name = benchmark.name or "Benchmark"
 
     # Compute rolling active return via the standalone function
     rolling_ar = rolling_active_return(
-        strategy_returns, benchmark_returns, window, periods_per_year
+        returns, benchmark, window, periods_per_year
     )
     if isinstance(rolling_ar, pd.Series):
         rolling_ar = rolling_ar.to_frame(name=rolling_ar.name or "Strategy")
@@ -1600,8 +1618,8 @@ def plot_rolling_active_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     )
 
     # Title and subtitle
-    if isinstance(strategy_returns, pd.Series):
-        title = strategy_returns.name or "Strategy"
+    if isinstance(returns, pd.Series):
+        title = returns.name or "Strategy"
     else:
         title = f"Rolling {window}-Period Active Return"
     ax.set_title(
@@ -1618,7 +1636,8 @@ def plot_rolling_active_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     return fig, ax
 
 
-def plot_rolling_return(strategy_returns: Union[pd.Series, pd.DataFrame],
+@renamed_arguments(strategy_returns="returns")
+def plot_rolling_return(returns: Union[pd.Series, pd.DataFrame],
     window: int, periods_per_year: int = None, figsize: tuple = (10, 6)) -> Tuple[plt.Figure, plt.Axes]:
     """Plot rolling annualized return for one or more strategies.
 
@@ -1627,7 +1646,7 @@ def plot_rolling_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     quick visual assessment.
 
     Args:
-        strategy_returns: Periodic returns in decimal form. Series name or
+        returns: Periodic returns in decimal form. Series name or
             DataFrame column names are used as display labels.
         window: Rolling window size in periods.
         periods_per_year: Annualization factor. If None, inferred from
@@ -1637,7 +1656,7 @@ def plot_rolling_return(strategy_returns: Union[pd.Series, pd.DataFrame],
     Returns:
         The matplotlib Figure and Axes objects for further customization.
     """
-    rolling_ret = annualized_rolling_return(strategy_returns, window, periods_per_year)
+    rolling_ret = rolling_annualized_return(returns, window, periods_per_year)
     if isinstance(rolling_ret, pd.Series):
         rolling_ret = rolling_ret.to_frame(name=rolling_ret.name or "Strategy")
 
@@ -1672,8 +1691,8 @@ def plot_rolling_return(strategy_returns: Union[pd.Series, pd.DataFrame],
         edgecolor=grid_color, framealpha=0.9, borderpad=1,
     )
 
-    if isinstance(strategy_returns, pd.Series):
-        title = strategy_returns.name or "Strategy"
+    if isinstance(returns, pd.Series):
+        title = returns.name or "Strategy"
     else:
         title = f"Rolling {window}-Period Annualized Return"
     ax.set_title(
@@ -1710,7 +1729,7 @@ def plot_trailing_performance(returns: pd.DataFrame, periods_per_year: int = Non
     Returns:
         The matplotlib Figure and Axes objects for further customization.
     """
-    from alphalytics.returns.aggregators import performance_table
+    from alphalytics.returns.tables import performance_table
 
     if isinstance(returns, pd.Series):
         returns = returns.to_frame(name=returns.name or "Strategy")
@@ -1913,18 +1932,19 @@ def plot_compare_drawdown_volatility(drawdown_dict: dict, figsize: tuple = None,
     return fig, axes
 
 
-def plot_capture_hit_rate(strategy_returns: pd.DataFrame, benchmark_returns: pd.Series,
+@renamed_arguments(strategy_returns="returns", benchmark_returns="benchmark")
+def plot_capture_hit_rate(returns: pd.DataFrame, benchmark: pd.Series,
                          figsize=(3, 3), colors=None, title='Overall Capture vs Hit Rate',
                          fontsize=7, markers=['o']):
     """High-level wrapper that calculates and plots Overall Capture vs Hit Rate.
 
-    Bridges ``capture_ratios()``, ``hit_rate()``, and ``plot_xy_symmetric()``
+    Bridges ``capture_table()``, ``hit_rate()``, and ``plot_xy_symmetric()``
     to generate a complete scatter plot directly from raw periodic returns.
 
     Args:
-        strategy_returns: Periodic returns of the strategies. Each column
+        returns: Periodic returns of the strategies. Each column
             should represent a distinct strategy or asset.
-        benchmark_returns: Periodic returns of the benchmark to calculate
+        benchmark: Periodic returns of the benchmark to calculate
             the capture and hit rate against.
         figsize: The dimensions (width, height) of the figure in inches.
         colors: Color palette or list of colors. If None, Seaborn's default
@@ -1939,20 +1959,20 @@ def plot_capture_hit_rate(strategy_returns: pd.DataFrame, benchmark_returns: pd.
 
     Example:
         >>> fig, ax = plot_capture_hit_rate(
-        ...     strategy_returns=my_funds_df,
-        ...     benchmark_returns=sp500_series,
+        ...     returns=my_funds_df,
+        ...     benchmark=sp500_series,
         ...     title="Capture vs Batting Average"
         ... )
     """
 
     # Compute metrics
-    captures = capture_ratios(strategy_returns, benchmark_returns)
-    hit_rates = hit_rate(strategy_returns, benchmark_returns)
+    captures = capture_table(returns, benchmark)
+    hits = hit_rate(returns, benchmark)
 
     # Build the two-column DataFrame expected by plot_xy_symmetric
     plot_data = pd.DataFrame({
         "Overall Capture": captures["Overall Capture"],
-        "Hit Rate": hit_rates,
+        "Hit Rate": hits,
     })
 
     omitted = list(plot_data.index[plot_data["Overall Capture"].isna()])

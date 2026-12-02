@@ -1,20 +1,27 @@
+"""Risk-adjusted return ratios on a strategy's own returns.
 
-import pandas as pd
-import numpy as np
+Sharpe, Sortino, Calmar, Martin, STARR, Rachev, Omega and the tail ratio.
+Ratios against a benchmark live in `alphalytics.returns.benchmark`.
+"""
+
 from typing import Literal, Union
 
-from .metrics import DateLike, compounded_ann_return, _check_annualize
-from .risk import downside_variance, upside_variance, max_drawdown, ulcer_index, cvar
-from .relative import omega_ratio
-from .capm import beta
+import numpy as np
+import pandas as pd
+
+from alphalytics._deprecation import deprecated_alias, renamed_arguments
 from alphalytics.utils import _infer_periods_per_year
+from ._annualize import DateLike, _check_annualize
+from .performance import annualized_return_since_inception
+from .volatility import downside_variance
+from .drawdowns import max_drawdown, ulcer_index
+from .distribution import cvar
 
+# Moved to other modules; still importable from here.
+from .benchmark import treynor_ratio  # noqa: F401
+from .volatility import deviation_ratio  # noqa: F401
+from .distribution import tail_dispersion_ratio  # noqa: F401
 
-# ============== RATIO STATISTICS ============== #
-
-# ==========================================
-# SHARPE RATIO
-# ==========================================
 
 def sharpe_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     periods_per_year: int = None, annualize: bool = True) -> Union[float, pd.Series]:
@@ -49,69 +56,6 @@ def sharpe_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
         periods_per_year = _infer_periods_per_year(returns.index)
     return ratio * np.sqrt(periods_per_year)
 
-# ==========================================
-# TREYNOR RATIO
-# ==========================================
-
-def treynor_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
-    rfr: float = 0.0, periods_per_year: int = None,
-    annualize: bool = True) -> Union[float, pd.Series]:
-    """
-    Treynor ratio — excess return per unit of systematic risk.
-
-        Treynor = mean(r - rfr) / β                       (per-period)
-                = (mean(r - rfr) * periods_per_year) / β  (annualised)
-
-    Where β is the strategy's beta to the benchmark (sample covariance with
-    ddof=1). Unlike the Sharpe ratio, the denominator is systematic risk
-    only, so Treynor rewards strategies that earn excess return without
-    taking on additional market exposure. Annualisation is linear (not
-    sqrt) because β is dimensionless — only the numerator scales.
-
-    Inputs are aligned on their common index and rows with NaNs are dropped
-    before computing both the mean excess return and beta.
-
-    Args:
-        returns: A pandas Series or DataFrame of periodic returns.
-        benchmark: Periodic returns of the benchmark.
-        rfr: Risk-free rate per period. Defaults to 0.0.
-        periods_per_year: Annualisation factor (inferred from index if None).
-            Ignored when ``annualize=False``.
-        annualize: If True (default), scale the per-period ratio by
-            ``periods_per_year``. Set to False to return the raw
-            per-period ratio.
-
-    Returns:
-        A float (Series input) or pd.Series (DataFrame input).
-        NaN where beta is zero, undefined, or the benchmark is flat.
-    """
-    if not isinstance(benchmark, pd.Series):
-        raise TypeError(f"benchmark must be a pd.Series, got {type(benchmark).__name__}")
-
-    is_series = isinstance(returns, pd.Series)
-    if is_series:
-        returns = returns.to_frame()
-
-    combined = pd.concat([returns, benchmark.rename("__benchmark__")], axis=1).dropna()
-    aligned_returns = combined[returns.columns]
-    aligned_bench = combined["__benchmark__"]
-
-    betas = beta(aligned_returns, aligned_bench)
-    betas = betas.where(~np.isclose(betas, 0, atol=1e-15), np.nan)
-
-    mean_excess = aligned_returns.mean() - rfr
-    treynor = mean_excess / betas
-
-    if annualize:
-        if periods_per_year is None:
-            periods_per_year = _infer_periods_per_year(returns.index)
-        treynor = treynor * periods_per_year
-
-    return treynor.iloc[0] if is_series else treynor
-
-# ==========================================
-# SORTINO RATIO
-# ==========================================
 
 def sortino_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     periods_per_year: int = None, ddof: int = 0,
@@ -137,16 +81,12 @@ def sortino_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
         A float (Series input) or pd.Series (DataFrame input).
         NaN when downside deviation is zero or undefined.
     """
-    if isinstance(returns, pd.Series):
+    is_series = isinstance(returns, pd.Series)
+    if is_series:
         returns = returns.to_frame()
 
     down_var = downside_variance(returns, mar=mar, ddof=ddof)
-    if isinstance(down_var, pd.Series):
-        down_dev = np.sqrt(down_var).replace(0, np.nan)
-    else:
-        down_dev = np.sqrt(down_var)
-        if down_dev == 0:
-            down_dev = np.nan
+    down_dev = np.sqrt(down_var).replace(0, np.nan)
 
     mean_excess_return = returns.mean() - mar
 
@@ -157,11 +97,9 @@ def sortino_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
             periods_per_year = _infer_periods_per_year(returns.index)
         sortino = sortino * np.sqrt(periods_per_year)
 
-    return sortino.squeeze()
+    # A Series gives a scalar; a DataFrame -- even with one column -- a Series.
+    return sortino.iloc[0] if is_series else sortino
 
-# ==========================================
-# CALMAR RATIO
-# ==========================================
 
 def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
     periods_per_year: int | float | None = None,
@@ -171,7 +109,7 @@ def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
     """
     Calmar ratio — compounded annual return divided by the absolute maximum drawdown.
 
-    The numerator is `compounded_ann_return`: the compounded growth of the
+    The numerator is `annualized_return_since_inception`: the compounded growth of the
     sample raised to ``periods_per_year / n``, or with
     ``annualize="calendar"`` to ``365.25 / days`` of elapsed time.
 
@@ -180,12 +118,12 @@ def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
         periods_per_year: Annualisation factor (inferred from index if None).
             Ignored for ``"calendar"``.
         annualize: ``"periods"`` (default) or ``"calendar"``.
-        start: Calendar method only: see `compounded_ann_return`.
+        start: Calendar method only: see `annualized_return_since_inception`.
 
     Returns:
         A float (Series input) or pd.Series (DataFrame input).
     """
-    ann_ret = compounded_ann_return(returns, periods_per_year=periods_per_year,
+    ann_ret = annualized_return_since_inception(returns, periods_per_year=periods_per_year,
         annualize=annualize, start=start)
     mdd = np.abs(max_drawdown(returns))
 
@@ -196,10 +134,6 @@ def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
 
     return ann_ret / mdd
 
-
-# ==========================================
-# MARTIN RATIO
-# ==========================================
 
 def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     periods_per_year: int | float | None = None,
@@ -217,7 +151,7 @@ def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     stretches underwater. Compared to Calmar, which divides by max drawdown
     only, Martin penalises the full drawdown trajectory (depth × duration).
     The strategy return is the compounded sample return from
-    `compounded_ann_return`, matching `calmar_ratio`. A constant per-period
+    `annualized_return_since_inception`, matching `calmar_ratio`. A constant per-period
     ``rfr`` is compounded as ``(1 + rfr) ** periods_per_year - 1``. With
     ``annualize="calendar"`` both are annualized over elapsed time: ``rfr``
     is compounded over the same returns and days as each column.
@@ -228,21 +162,21 @@ def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
         periods_per_year: Annualisation factor (inferred from index if None).
             Ignored for ``"calendar"``.
         annualize: ``"periods"`` (default) or ``"calendar"``.
-        start: Calendar method only: see `compounded_ann_return`.
+        start: Calendar method only: see `annualized_return_since_inception`.
 
     Returns:
         A float (Series input) or pd.Series (DataFrame input).
         NaN where the Ulcer Index is zero (no drawdowns) or undefined.
     """
     if annualize == "calendar":
-        ann_ret = compounded_ann_return(returns, annualize="calendar", start=start)
+        ann_ret = annualized_return_since_inception(returns, annualize="calendar", start=start)
         # The risk-free rate earned on the same dates as each column.
-        ann_rfr = compounded_ann_return(returns * 0 + rfr, annualize="calendar", start=start)
+        ann_rfr = annualized_return_since_inception(returns * 0 + rfr, annualize="calendar", start=start)
     else:
         _check_annualize(annualize, start)
         if periods_per_year is None:
             periods_per_year = _infer_periods_per_year(returns.index)
-        ann_ret = compounded_ann_return(returns, periods_per_year=periods_per_year)
+        ann_ret = annualized_return_since_inception(returns, periods_per_year=periods_per_year)
         ann_rfr = (1 + rfr) ** periods_per_year - 1
     ui = ulcer_index(returns)
 
@@ -253,10 +187,6 @@ def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
 
     return (ann_ret - ann_rfr) / ui
 
-
-# ==========================================
-# STARR RATIO
-# ==========================================
 
 def starr(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     alpha: float = 0.95, annualize: bool = True,
@@ -305,14 +235,10 @@ def starr(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     if periods_per_year is None:
         periods_per_year = _infer_periods_per_year(returns.index)
 
-    ann_ret = compounded_ann_return(returns, periods_per_year=periods_per_year)
+    ann_ret = annualized_return_since_inception(returns, periods_per_year=periods_per_year)
     ann_rfr = (1 + rfr) ** periods_per_year - 1
     return (ann_ret - ann_rfr) / (es_abs * np.sqrt(periods_per_year))
 
-
-# ==========================================
-# RACHEV RATIO
-# ==========================================
 
 def rachev_ratio(returns: Union[pd.Series, pd.DataFrame],
     alpha: float = 0.95) -> Union[float, pd.Series]:
@@ -351,10 +277,6 @@ def rachev_ratio(returns: Union[pd.Series, pd.DataFrame],
 
     return upper / lower
 
-
-# ==========================================
-# TAIL RATIO
-# ==========================================
 
 def tail_ratio(returns: Union[pd.Series, pd.DataFrame],
     upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
@@ -399,112 +321,38 @@ def tail_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_up / avg_lo)
 
 
-# ==========================================
-# PAIN RATIO (Gain-to-Pain)
-# ==========================================
+@renamed_arguments(strategy_returns="returns")
+def omega_ratio(returns: Union[pd.Series, pd.DataFrame],
+    mar: Union[float, pd.Series] = 0.0) -> Union[float, pd.Series]:
 
-def pain_ratio(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
+    """Ratio of cumulative excess gains to cumulative excess losses over MAR.
+
+    MAR (Minimum Acceptable Return) may be a scalar per-period threshold
+    (default 0.0) or a pd.Series benchmark for a relative Omega.
+    Returns NaN when there are no losses.
     """
-    Pain Ratio (a.k.a. Gain-to-Pain Ratio, Schwager).
 
-        Pain Ratio = sum of gains / sum of absolute losses
-
-    Mathematically identical to the Omega Ratio with a zero threshold, so
-    this is implemented as a thin wrapper over `omega_ratio(returns, mar=0.0)`.
-
-    Args:
-        returns: A pandas Series or DataFrame of periodic returns.
-
-    Returns:
-        A float (Series input) or pd.Series (DataFrame input).
-        NaN when there are no losses.
-    """
-    return omega_ratio(returns, mar=0.0)
-
-
-# ==========================================
-# UPSIDE/DOWNSIDE DEVIATION RATIO
-# ==========================================
-
-def deviation_ratio(returns: Union[pd.Series, pd.DataFrame],
-    mar: float = 0.0, ddof: int = 0) -> Union[float, pd.Series]:
-    """
-    Upside / Downside Deviation Ratio (UD/DD).
-
-        UD/DD = sqrt(upside_variance) / sqrt(downside_variance)
-
-    Ratio of upside deviation to downside deviation relative to the MAR.
-    Values above 1 indicate upside dispersion exceeds downside dispersion —
-    a positively-skewed risk profile.
-
-    Both sides use the Sortino convention (denominator = N - ddof) via
-    `upside_variance` and `downside_variance`, so the ratio simplifies to
-    sqrt( sum((r - mar)₊²) / sum((mar - r)₊²) ).
-
-    Args:
-        returns: A pandas Series or DataFrame of periodic returns.
-        mar: Minimum Acceptable Return threshold. Defaults to 0.0.
-        ddof (int): Degrees of freedom shared by both variances. Defaults to 0.
-
-    Returns:
-        A float (Series input) or pd.Series (DataFrame input).
-        NaN when downside variance is zero or observations are insufficient.
-    """
-    up_var = upside_variance(returns, mar=mar, ddof=ddof)
-    dn_var = downside_variance(returns, mar=mar, ddof=ddof)
-
-    if isinstance(dn_var, pd.Series):
-        return np.sqrt(up_var / dn_var.where(dn_var > 0))
-
-    if pd.isna(dn_var) or dn_var == 0:
-        return np.nan
-    return float(np.sqrt(up_var / dn_var))
-
-
-# ==========================================
-# TAIL DISPERSION RATIO
-# ==========================================
-
-def tail_dispersion_ratio(returns: Union[pd.Series, pd.DataFrame],
-    upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
-    """
-    Tail Dispersion Ratio — std of upper-tail returns ÷ std of lower-tail returns.
-
-        Tail Dispersion = std(r | r > q_upper) / std(r | r < q_lower)
-
-    Quantile-cutoff counterpart to `deviation_ratio`: measures how spread-out
-    the extreme returns are within each tail. A value above 1 indicates the
-    upper tail is more dispersed (fatter right tail) than the lower tail.
-
-    Complements `tail_ratio`, which compares tail *means* at the same cutoffs;
-    `tail_dispersion_ratio` compares tail *spreads*.
-
-    Args:
-        returns: A pandas Series or DataFrame of periodic returns.
-        upper: Upper quantile threshold. Defaults to 0.9.
-        lower: Lower quantile threshold. Defaults to 0.1.
-
-    Returns:
-        A float (Series input) or pd.Series (DataFrame input).
-        NaN when either tail has fewer than 2 observations or the lower-tail
-        std is zero.
-    """
     if isinstance(returns, pd.DataFrame):
-        return returns.apply(lambda col: tail_dispersion_ratio(col, upper, lower))
+        return returns.apply(lambda col: omega_ratio(col, mar))
 
-    r = returns.dropna()
-    if r.empty: return np.nan
+    if isinstance(mar, pd.Series):
+        returns, mar = returns.align(mar, join='inner')
 
-    q_up = r.quantile(upper)
-    q_lo = r.quantile(lower)
+    excess = (returns - mar).dropna()
+    if excess.empty: return np.nan
 
-    upper_tail = r[r > q_up]
-    lower_tail = r[r < q_lo]
+    gains = excess[excess > 0].sum()
+    losses = abs(excess[excess < 0].sum())
 
-    if len(upper_tail) < 2 or len(lower_tail) < 2: return np.nan
+    if losses == 0: return np.nan
+    return float(gains / losses)
 
-    up_std = upper_tail.std(ddof=1)
-    lo_std = lower_tail.std(ddof=1)
 
-    if lo_std == 0: return np.nan
-    return float(up_std / lo_std)
+__all__ = [
+    "sharpe_ratio", "sortino_ratio", "calmar_ratio", "martin_ratio", "starr",
+    "rachev_ratio", "tail_ratio", "omega_ratio",
+]
+
+# Old name, kept working with a FutureWarning. It was Omega at a zero
+# threshold under another name.
+pain_ratio = deprecated_alias(omega_ratio, "pain_ratio")

@@ -8,11 +8,11 @@ import matplotlib.gridspec as gridspec
 import quantstats as qs
 from scipy.stats import norm, probplot
 
-from alphalytics.returns.capm import compute_capm
-from alphalytics.returns.aggregators import performance_table
+from alphalytics._deprecation import renamed_arguments
+from alphalytics.returns.benchmark import capm_table
 from alphalytics.factors.ic import cs_spearmanr, compute_ic_stats, factor_decay
 from alphalytics.factors.quantiles import fwd_quantile_stats
-from alphalytics.factors.turnover import compute_quantiles_turnover
+from alphalytics.factors.turnover import quantile_turnover
 
 
 # =============== RAW FACTOR DATA ANALYSIS ============== #
@@ -44,62 +44,62 @@ def plot_quantiles_risk_metrics(quantile_returns: pd.DataFrame, benchmark: pd.Se
         - Creates a figure with multiple subplots displaying Annualized
           Return, Volatility, Sharpe Ratio, Beta, Alpha, Tail Ratio,
           Sortino Ratio, Calmar Ratio, Max Drawdown, and Drawdowns.
-        - CAPM metrics are computed using ``compute_capm()``.
+        - CAPM metrics are computed using ``capm_table()``.
     """
-    font_size, width = 10, 0.8
+    fontsize, width = 10, 0.8
 
     # Create a figure and define the gridspec layout
     fig = plt.figure(figsize=(10, 10))
     gs = fig.add_gridspec(4, 3, height_ratios=[0.75, 0.75, 0.75, 2])  # 2 rows for 2x3 + 1 row for full plot
 
     ax1 = fig.add_subplot(gs[0, 0])
-    qs.stats.cagr(quantile_returns, periods=periods_per_year).plot.bar(ax=ax1, title="Annualized Return", width=0.8, fontsize=font_size)
+    qs.stats.cagr(quantile_returns, periods=periods_per_year).plot.bar(ax=ax1, title="Annualized Return", width=0.8, fontsize=fontsize)
     ax1.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
     ax1.set_xticklabels(ax1.get_xticklabels(), rotation=0)
 
     ax2 = fig.add_subplot(gs[0, 1])
-    qs.stats.volatility(quantile_returns, periods=periods_per_year).plot.bar(ax=ax2, title="Volatility", width=0.8, fontsize=font_size)
+    qs.stats.volatility(quantile_returns, periods=periods_per_year).plot.bar(ax=ax2, title="Volatility", width=0.8, fontsize=fontsize)
     ax2.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
     ax2.set_xticklabels(ax2.get_xticklabels(), rotation=0)
 
     ax3 = fig.add_subplot(gs[0, 2])
-    qs.stats.sharpe(quantile_returns, periods=periods_per_year).plot.bar(ax=ax3, title="Sharpe Ratio", width=0.8, fontsize=font_size)
+    qs.stats.sharpe(quantile_returns, periods=periods_per_year).plot.bar(ax=ax3, title="Sharpe Ratio", width=0.8, fontsize=fontsize)
     ax3.yaxis.set_major_formatter(mtick.StrMethodFormatter("{x:.1f}"))
     ax3.set_xticklabels(ax3.get_xticklabels(), rotation=0)
 
-    capm_table = compute_capm(quantile_returns, benchmark=benchmark)
+    capm_stats = capm_table(quantile_returns, benchmark=benchmark)
     ax4 = fig.add_subplot(gs[1, 0])
-    capm_table["Beta"].plot.bar(ax=ax4, title="Beta", width=0.8, fontsize=font_size, xlabel="")
+    capm_stats["Beta"].plot.bar(ax=ax4, title="Beta", width=0.8, fontsize=fontsize, xlabel="")
     ax4.set_xticklabels(ax4.get_xticklabels(), rotation=0)
 
     ax5 = fig.add_subplot(gs[1, 1])
-    capm_table["Annualized Alpha"].plot.bar(ax=ax5, title="Annualized Alpha", width=0.8, fontsize=font_size, xlabel="")
+    capm_stats["Annualized Alpha"].plot.bar(ax=ax5, title="Annualized Alpha", width=0.8, fontsize=fontsize, xlabel="")
     ax5.set_xticklabels(ax5.get_xticklabels(), rotation=0)
 
     ax6 = fig.add_subplot(gs[1, 2])
-    qs.stats.tail_ratio(quantile_returns).plot.bar(ax=ax6, title="Tail Ratio", width=0.8, fontsize=font_size)
+    qs.stats.tail_ratio(quantile_returns).plot.bar(ax=ax6, title="Tail Ratio", width=0.8, fontsize=fontsize)
     ax6.set_xticklabels(ax6.get_xticklabels(), rotation=0)
 
     ax7 = fig.add_subplot(gs[2, 0])
-    qs.stats.sortino(quantile_returns, periods=periods_per_year).plot.bar(ax=ax7, title="Sortino Ratio", width=0.8, fontsize=font_size)
+    qs.stats.sortino(quantile_returns, periods=periods_per_year).plot.bar(ax=ax7, title="Sortino Ratio", width=0.8, fontsize=fontsize)
     ax7.yaxis.set_major_formatter(mtick.StrMethodFormatter("{x:.1f}"))
     ax7.set_xticklabels(ax7.get_xticklabels(), rotation=0)
 
     ax8 = fig.add_subplot(gs[2, 1])
-    qs.stats.calmar(quantile_returns, periods=periods_per_year).plot.bar(ax=ax8, title="Calmar Ratio", width=0.8, fontsize=font_size)
+    qs.stats.calmar(quantile_returns, periods=periods_per_year).plot.bar(ax=ax8, title="Calmar Ratio", width=0.8, fontsize=fontsize)
     ax8.yaxis.set_major_formatter(mtick.StrMethodFormatter("{x:.1f}"))
     ax8.set_xticklabels(ax8.get_xticklabels(), rotation=0)
 
     ax9 = fig.add_subplot(gs[2, 2])
-    qs.stats.max_drawdown(quantile_returns).abs().plot.bar(ax=ax9, title="Max Drawdown", width=0.8, fontsize=font_size)
+    qs.stats.max_drawdown(quantile_returns).abs().plot.bar(ax=ax9, title="Max Drawdown", width=0.8, fontsize=fontsize)
     ax9.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
     ax9.set_xticklabels(ax9.get_xticklabels(), rotation=0)
 
     # Create the full-width plot below the grid
     ax_full = fig.add_subplot(gs[3, :])
-    qs.stats.to_drawdown_series(quantile_returns).plot(ax=ax_full, title="Drawdowns", legend=False, xlabel="", fontsize=font_size)
+    qs.stats.to_drawdown_series(quantile_returns).plot(ax=ax_full, title="Drawdowns", legend=False, xlabel="", fontsize=fontsize)
     ax_full.yaxis.set_major_formatter(mtick.PercentFormatter(1))
-    ax_full.legend(ncols=5, loc='best', fontsize=font_size)
+    ax_full.legend(ncols=5, loc='best', fontsize=fontsize)
 
     # Adjust layout and display the plot
     plt.tight_layout()
@@ -119,7 +119,7 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None) -> None
         title (str, optional): Custom title for the plot
     """
 
-    font_size, width = 10, 0.8
+    fontsize, width = 10, 0.8
 
     # Calculate demeaned returns
     demeaned_rets = returns.sub(returns.mean(axis=1), axis=0)
@@ -132,10 +132,10 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None) -> None
         ax=ax1,
         title="Demeaned Long/Short Quantile Returns",
         xlabel="",
-        fontsize=font_size
+        fontsize=fontsize
     )
     ax1.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1.0))  # xmax=1 for decimal input
-    ax1.legend(ncols=5, loc='best', fontsize=font_size)
+    ax1.legend(ncols=5, loc='best', fontsize=fontsize)
 
     # Plot 2: Demeaned correlations bar plot
     demeaned_rets.corr().iloc[0].plot(
@@ -144,11 +144,11 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None) -> None
         width=width,
         title="Demeaned Correlations to Q1",
         xlabel="",
-        fontsize=font_size
+        fontsize=fontsize
     )
     ax2.set_xticklabels([])  # Hide x-axis labels
     for container in ax2.containers:
-        ax2.bar_label(container, fmt='{:,.2f}', fontsize=font_size)  # Fixed format string (f not comma)
+        ax2.bar_label(container, fmt='{:,.2f}', fontsize=fontsize)  # Fixed format string (f not comma)
 
     # Plot 3: Original correlations bar plot
     returns.corr().iloc[0].plot(
@@ -156,10 +156,10 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None) -> None
         ax=ax3,
         width=width,
         title="Correlations to Q1",
-        fontsize=font_size
+        fontsize=fontsize
     )
     for container in ax3.containers:
-        ax3.bar_label(container, fmt='{:,.2f}', label_type='edge', fontsize=font_size)
+        ax3.bar_label(container, fmt='{:,.2f}', label_type='edge', fontsize=fontsize)
 
     # Adjust layout
     plt.setp(ax3.get_xticklabels(), rotation=0, ha='center')  # Changed ha='right' to 'center'
@@ -353,8 +353,9 @@ def plot_factor_decay(factor_data:pd.DataFrame, returns:pd.DataFrame, max_horizo
 
     return fig, ax
 
+@renamed_arguments(fig_size="figsize")
 def plot_forward_returns(returns: pd.DataFrame, quantiles: pd.DataFrame, periods: list,
-                        periods_label: str = "Days", fig_size: tuple = (10, 6)):
+                        periods_label: str = "Days", figsize: tuple = (10, 6)):
     """Plot forward returns and risk-adjusted returns across multiple periods.
 
     Generates a grid of bar plots, with the top row showing cumulative
@@ -370,7 +371,7 @@ def plot_forward_returns(returns: pd.DataFrame, quantiles: pd.DataFrame, periods
             analyze (e.g., [17, 26, 52]).
         periods_label: Label for the periods in the subplot titles
             (e.g., "Days", "Weeks").
-        fig_size: Figure size as (width, height) in inches.
+        figsize: Figure size as (width, height) in inches.
 
     Returns:
         The matplotlib Figure and Axes array.
@@ -379,7 +380,7 @@ def plot_forward_returns(returns: pd.DataFrame, quantiles: pd.DataFrame, periods
     n_columns = len(periods)
 
     # Create figure with subplots
-    fig, ax = plt.subplots(n_rows, n_columns, figsize=fig_size)
+    fig, ax = plt.subplots(n_rows, n_columns, figsize=figsize)
     fig.text(-0.02, 0.6, 'Cumulative Return', rotation=90, fontsize=12)
     fig.text(-0.02, 0.1, 'Risk-Adjusted Return', rotation=90, fontsize=12)
 
@@ -411,9 +412,10 @@ def plot_forward_returns(returns: pd.DataFrame, quantiles: pd.DataFrame, periods
 
     return fig, ax
 
-def plot_quantiles_annual_turnover(quantiles:pd.DataFrame, periods_per_year:int, fig_size = (10,4)):
+@renamed_arguments(fig_size="figsize")
+def plot_quantiles_annual_turnover(quantiles:pd.DataFrame, periods_per_year:int, figsize = (10,4)):
 
-    ax = (compute_quantiles_turnover(quantiles).mean() * periods_per_year).plot(kind="bar", title= "Quantiles Turnover", figsize=fig_size, color='black')
+    ax = (quantile_turnover(quantiles).mean() * periods_per_year).plot(kind="bar", title= "Quantiles Turnover", figsize=figsize, color='black')
     ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
     ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
     fig = ax.get_figure()

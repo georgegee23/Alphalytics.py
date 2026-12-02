@@ -12,8 +12,7 @@ from alphalytics.factors.quantiles import (
 from alphalytics.factors.turnover import (
     calculate_autocorrelation,
     compute_factor_autocorr,
-    compute_quantile_turnover,
-    compute_quantiles_turnover,
+    quantile_turnover,
 )
 from alphalytics.factors.ic import cs_spearmanr, ts_spearmanr, factor_decay
 
@@ -134,13 +133,13 @@ class TestAutocorrelation:
 class TestQuantileTurnover:
     def test_basic(self, factor_df):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
-        result = compute_quantile_turnover(quantiles, target_quantile=1)
+        result = quantile_turnover(quantiles, quantile=1)
         assert isinstance(result, pd.Series)
         assert result.dropna().between(0, 1).all()
 
     def test_entries_count(self):
         book = pd.DataFrame({"A": [1, 1], "B": [2, 1], "C": [2, 1]})
-        result = compute_quantile_turnover(book, target_quantile=1)
+        result = quantile_turnover(book, quantile=1)
         assert pd.isna(result.iloc[0])
         assert result.iloc[1] == pytest.approx(2 / 3)
 
@@ -150,12 +149,12 @@ class TestQuantileTurnover:
         data = pd.DataFrame(
             2, index=monthly_index[:5], columns=["A", "B", "C"]
         )
-        result = compute_quantile_turnover(data, target_quantile=1)
+        result = quantile_turnover(data, quantile=1)
         assert result.isna().all(), "Empty quantile → NaN turnover, not inf"
 
     def test_all_quantiles(self, factor_df):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)
-        result = compute_quantiles_turnover(quantiles)
+        result = quantile_turnover(quantiles)
         assert isinstance(result, pd.DataFrame)
         assert result.shape[1] >= 1
 
