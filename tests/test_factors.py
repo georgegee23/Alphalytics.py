@@ -83,10 +83,90 @@ class TestInformationCoefficient:
         with pytest.raises(ValueError):
             information_coefficient(factor_df.iloc[1:], asset_returns)
 
+    def test_columns_must_match(self, factor_df, asset_returns):
+        # An asset missing from one input must not drop out silently.
+        with pytest.raises(ValueError):
+            information_coefficient(factor_df.iloc[:, 1:], asset_returns)
+        with pytest.raises(ValueError):
+            time_series_ic(factor_df, asset_returns.iloc[:, 1:])
+
+    def test_bad_method(self, factor_df, asset_returns):
+        with pytest.raises(ValueError):
+            information_coefficient(factor_df, asset_returns, method="rank")
+
     def test_time_series_ic(self, factor_df, asset_returns):
         result = time_series_ic(factor_df, asset_returns)
         assert isinstance(result, pd.Series)
         assert result.index.equals(factor_df.columns)
+
+
+class TestGroupedIC:
+    @pytest.fixture
+    def two_groups(self):
+        """Within each group the factor orders the next returns perfectly, but the group
+        with the lower factor values earns more, so the pooled IC is negative."""
+        idx = pd.date_range("2020-01-31", periods=6, freq="ME")
+        cols = list("ABCDEF")
+        factor = pd.DataFrame([[1.0, 2.0, 3.0, 11.0, 12.0, 13.0]] * len(idx), index=idx, columns=cols)
+        returns = pd.DataFrame([[0.11, 0.12, 0.13, 0.01, 0.02, 0.03]] * len(idx), index=idx, columns=cols)
+        groups = pd.Series(["x", "x", "x", "y", "y", "y"], index=cols)
+        return factor, returns, groups
+
+    def test_compares_only_within_groups(self, two_groups):
+        factor, returns, groups = two_groups
+        assert (information_coefficient(factor, returns).dropna() < 0).all()
+        for method in ("spearman", "pearson"):
+            ic = information_coefficient(factor, returns, method=method, groups=groups)
+            assert ic.dropna().to_numpy() == pytest.approx(1.0)
+            assert np.isnan(ic.iloc[-1])
+
+    def test_series_and_frame_groups_agree(self, predictive):
+        factor, returns = predictive
+        groups = pd.Series(["x", "y"] * 5, index=factor.columns)
+        frame = pd.DataFrame([groups.to_numpy()] * len(factor), index=factor.index, columns=factor.columns)
+        pd.testing.assert_series_equal(information_coefficient(factor, returns, groups=groups),
+                                       information_coefficient(factor, returns, groups=frame))
+
+    def test_close_to_size_weighted_within_group_ic(self, predictive):
+        factor, returns = predictive
+        groups = pd.Series(["x"] * 6 + ["y"] * 4, index=factor.columns)
+        pooled = information_coefficient(factor, returns, groups=groups).dropna()
+        within = sum(len(cols) * information_coefficient(factor[cols], returns[cols]).dropna()
+                     for cols in (factor.columns[:6], factor.columns[6:])) / 10
+        assert pooled.mean() == pytest.approx(within.mean(), abs=0.02)
+
+    def test_single_asset_groups_are_left_out(self, two_groups):
+        factor, returns, groups = two_groups
+        groups = groups.where(groups.index != "F", "z")
+        assert information_coefficient(factor, returns, groups=groups).dropna().to_numpy() == pytest.approx(1.0)
+        alone = pd.Series(list("uvwxyz"), index=factor.columns)
+        assert information_coefficient(factor, returns, groups=alone).isna().all()
+
+    def test_assets_without_a_group_are_left_out(self, two_groups):
+        factor, returns, groups = two_groups
+        ic = information_coefficient(factor, returns, groups=groups.drop("A"))
+        assert ic.dropna().to_numpy() == pytest.approx(1.0)
+
+    def test_kendall_and_bad_groups(self, two_groups):
+        factor, returns, groups = two_groups
+        with pytest.raises(ValueError):
+            information_coefficient(factor, returns, method="kendall", groups=groups)
+        with pytest.raises(TypeError):
+            information_coefficient(factor, returns, groups=["x"] * 6)
+        with pytest.raises(ValueError):
+            information_coefficient(factor, returns, groups=pd.DataFrame("x", index=factor.index[1:],
+                                                                         columns=factor.columns))
+
+    def test_summary_and_marginal_decay_take_groups(self, predictive):
+        factor, returns = predictive
+        rng = np.random.default_rng(3)
+        groups = pd.DataFrame(rng.choice(["x", "y"], factor.shape), index=factor.index, columns=factor.columns)
+        ic = information_coefficient(factor, returns, groups=groups).dropna()
+        assert ic_summary(factor, returns, groups=groups).iloc[0]["Mean"] == pytest.approx(ic.mean())
+        # A single-period lag keeps the groups of the factor's own date.
+        decay = ic_decay(factor, returns, max_periods=3, cumulative=False, groups=groups)
+        lag3 = information_coefficient(factor.shift(2), returns, groups=groups.shift(2)).dropna()
+        assert decay.loc[3, "Mean"] == pytest.approx(lag3.mean())
 
 
 class TestICSummary:
@@ -161,7 +241,7 @@ class TestICDecay:
         decay = ic_decay(factor, returns, max_periods=3, cumulative=False)
         lag3 = information_coefficient(factor.shift(2), returns).dropna()
         assert decay.loc[3, "Mean"] == pytest.approx(lag3.mean())
-        assert decay.loc[3, "T P-Value"] == pytest.approx(ttest_1samp(lag3, 0, alternative="greater").pvalue)
+        assert decay.loc[3, "T P-Value"] == pytest.approx(ttest_1samp(lag3, 0).pvalue)
         # Lag 1 is the same either way.
         pd.testing.assert_series_equal(decay.loc[1], ic_decay(factor, returns, 1).loc[1])
         # The factor only knows next period's return: later single periods have no edge.
@@ -186,8 +266,12 @@ class TestToQuantiles:
             to_quantiles("not a df", n_quantiles=3)
 
     def test_bad_n(self, factor_df):
-        with pytest.raises(ValueError):
-            to_quantiles(factor_df, n_quantiles=-1)
+        for bad in (-1, 0, 2.0, True):
+            with pytest.raises(ValueError):
+                to_quantiles(factor_df, n_quantiles=bad)
+
+    def test_numpy_integer_n(self, factor_df):
+        assert to_quantiles(factor_df, np.int64(5)).equals(to_quantiles(factor_df, 5))
 
     def test_bad_axis(self, factor_df):
         with pytest.raises(ValueError):
@@ -202,6 +286,39 @@ class TestToQuantiles:
         idx = pd.date_range("2020-01-31", periods=1, freq="ME")
         factor = pd.DataFrame([[1.0, 1.0, 1.0, 1.0]], index=idx, columns=list("ABCD"))
         assert to_quantiles(factor, n_quantiles=4).isna().all().all()
+
+
+class TestGroupedQuantiles:
+    @pytest.fixture
+    def factor(self):
+        idx = pd.date_range("2020-01-31", periods=3, freq="ME")
+        # Group x holds the four lowest values, group y the four highest.
+        return pd.DataFrame([[1.0, 2.0, 3.0, 4.0, 11.0, 12.0, 13.0, 14.0]] * 3, index=idx, columns=list("ABCDEFGH"))
+
+    def test_each_group_is_bucketed_on_its_own(self, factor):
+        groups = pd.Series(list("xxxxyyyy"), index=factor.columns)
+        result = to_quantiles(factor, 2, groups=groups)
+        assert result.iloc[0].tolist() == [1, 1, 2, 2, 1, 1, 2, 2]
+        # Without groups, group x fills the bottom half.
+        assert to_quantiles(factor, 2).iloc[0].tolist() == [1, 1, 1, 1, 2, 2, 2, 2]
+
+    def test_groups_can_change_through_time(self, factor):
+        groups = pd.DataFrame([list("xxxxyyyy"), list("xyxyxyxy"), list("xxxxyyyy")],
+                              index=factor.index, columns=factor.columns)
+        result = to_quantiles(factor, 2, groups=groups)
+        assert result.iloc[1].tolist() == [1, 1, 1, 1, 2, 2, 2, 2]
+        assert result.iloc[2].tolist() == [1, 1, 2, 2, 1, 1, 2, 2]
+
+    def test_small_group_and_missing_group_are_nan(self, factor):
+        groups = pd.Series(list("xxxxyyyz"), index=factor.columns).drop("A")
+        result = to_quantiles(factor, 2, groups=groups)
+        # A has no group, and z has one asset: too few for two bins.
+        assert result[["A", "H"]].isna().all().all()
+        assert result.iloc[0, 1:7].tolist() == [1, 1, 2, 1, 1, 2]
+
+    def test_groups_need_axis_1(self, factor):
+        with pytest.raises(ValueError):
+            to_quantiles(factor, 2, axis=0, groups=pd.Series("x", index=factor.columns))
 
 
 class TestQuantileMembers:
@@ -232,6 +349,32 @@ class TestQuantileReturns:
         bad = pd.DataFrame({"X": np.zeros(len(monthly_index))}, index=monthly_index)
         with pytest.raises(ValueError):
             quantile_returns(quantiles, bad)
+
+    def test_weighted_by_the_weights_known_at_formation(self):
+        idx = pd.date_range("2020-01-31", periods=2, freq="ME")
+        quantiles = pd.DataFrame({"A": [1, 1], "B": [1, 1], "C": [2, 2]}, index=idx)
+        returns = pd.DataFrame({"A": [0.0, 0.10], "B": [0.0, 0.02], "C": [0.0, 0.05]}, index=idx)
+        # Weights at t0 size the book that earns t1; the t1 weights come too late.
+        weight_by = pd.DataFrame({"A": [1.0, 3.0], "B": [3.0, 1.0], "C": [2.0, np.nan]}, index=idx)
+        result = quantile_returns(quantiles, returns, weight_by=weight_by)
+        assert result.loc[idx[1], "Q1"] == pytest.approx((1 * 0.10 + 3 * 0.02) / 4)
+        assert result.loc[idx[1], "Q2"] == pytest.approx(0.05)
+
+    def test_members_without_weight_are_left_out(self):
+        idx = pd.date_range("2020-01-31", periods=2, freq="ME")
+        quantiles = pd.DataFrame({"A": [1, 1], "B": [1, 1], "C": [1, 1]}, index=idx)
+        returns = pd.DataFrame({"A": [0.0, 0.10], "B": [0.0, 0.02], "C": [0.0, 0.50]}, index=idx)
+        weight_by = pd.DataFrame({"A": [1.0, 1.0], "B": [1.0, 1.0], "C": [0.0, 0.0]}, index=idx)
+        assert quantile_returns(quantiles, returns, weight_by).loc[idx[1], "Q1"] == pytest.approx(0.06)
+        weight_by["C"] = np.nan
+        assert quantile_returns(quantiles, returns, weight_by).loc[idx[1], "Q1"] == pytest.approx(0.06)
+
+    def test_bad_weights(self, factor_df, asset_returns):
+        quantiles = to_quantiles(factor_df, n_quantiles=3)
+        with pytest.raises(ValueError):
+            quantile_returns(quantiles, asset_returns, weight_by=-asset_returns.abs())
+        with pytest.raises(ValueError):
+            quantile_returns(quantiles, asset_returns, weight_by=asset_returns.abs().iloc[1:])
 
 
 class TestQuantileForwardReturns:

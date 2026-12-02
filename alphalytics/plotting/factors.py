@@ -244,7 +244,7 @@ def _format_stat(column: str, value) -> str:
 
 
 def plot_ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, window: int, periods: int = 1,
-                    alternative: str = "greater") -> tuple[plt.Figure, np.ndarray]:
+                    alternative: str = "two-sided", groups=None) -> tuple[plt.Figure, np.ndarray]:
     """IC histogram, Q-Q plot, IC series and the `ic_summary` table.
 
     Args:
@@ -253,12 +253,14 @@ def plot_ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, window: int, pe
         window: Rolling-mean window for the IC series, in dates.
         periods: Forward horizon in rows.
         alternative: Alternative hypothesis of the tests; see `ic_summary`.
+        groups: Compare assets only within these groups; see
+            `information_coefficient`.
 
     Returns:
         The Figure and an array of the three Axes.
     """
-    ic = information_coefficient(factor, returns, periods).dropna()
-    stats = ic_summary(factor, returns, periods, alternative=alternative)
+    ic = information_coefficient(factor, returns, periods, groups=groups).dropna()
+    stats = ic_summary(factor, returns, periods, alternative=alternative, groups=groups)
 
     fig = plt.figure(figsize=(10, 10))
     gs = gridspec.GridSpec(2, 2)
@@ -297,13 +299,14 @@ def plot_ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, window: int, pe
 
 
 def plot_ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
-                  periods_label: str = "Periods", cumulative: bool = True):
+                  periods_label: str = "Periods", cumulative: bool = True, groups=None):
     """Mean IC and its t-test p-value at each horizon from 1 to ``max_periods``.
 
-    ``cumulative`` is passed to `ic_decay`: the compounded return over each
-    horizon (True) or the single return at its end (False).
+    ``cumulative`` and ``groups`` are passed to `ic_decay`: the compounded
+    return over each horizon (True) or the single return at its end
+    (False), and the groups to compare assets within.
     """
-    decay = ic_decay(factor, returns, max_periods, cumulative=cumulative)
+    decay = ic_decay(factor, returns, max_periods, cumulative=cumulative, groups=groups)
     fig, ax = plt.subplots(2, 1, sharex=True, figsize=(10, 5))
 
     decay['Mean'].plot(ax=ax[0], marker='o', linestyle='-', color='skyblue')

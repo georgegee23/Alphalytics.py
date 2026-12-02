@@ -7,13 +7,8 @@ instead of closing up.
 import numpy as np
 import pandas as pd
 
-from .forward import _check_positive_int
+from ._checks import _check_frame, _check_positive_int
 from .quantiles import _labels
-
-
-def _check_frame(frame: pd.DataFrame, name: str) -> None:
-    if not isinstance(frame, pd.DataFrame):
-        raise TypeError(f"{name} must be a pd.DataFrame, got {type(frame).__name__}")
 
 
 def factor_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:

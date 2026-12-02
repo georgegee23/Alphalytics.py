@@ -5,6 +5,8 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
+from ._checks import _check_positive_int
+
 
 def forward_returns(returns: Union[pd.Series, pd.DataFrame], periods: int = 1) -> Union[pd.Series, pd.DataFrame]:
     """Compounded return over the next ``periods`` rows, labelled at the start.
@@ -39,11 +41,6 @@ def forward_returns(returns: Union[pd.Series, pd.DataFrame], periods: int = 1) -
     total = logs.rolling(periods, min_periods=periods).sum()
     any_wiped = wiped.astype(float).where(returns.notna()).rolling(periods, min_periods=periods).max() > 0
     return np.expm1(total).mask(any_wiped, -1.0).shift(-periods)
-
-
-def _check_positive_int(value, name: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
-        raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
 
 __all__ = ["forward_returns"]

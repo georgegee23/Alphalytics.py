@@ -13,21 +13,21 @@ import pandas as pd
 from scipy.stats import binomtest, kurtosis, skew, wilcoxon
 from scipy.stats import t as student_t
 
-from .forward import _check_positive_int, forward_returns
+from ._checks import _check_positive_int, _check_same_shape, _group_frame, _long
+from .forward import forward_returns
 
 Alternative = Literal["two-sided", "greater", "less"]
+Method = Literal["spearman", "pearson", "kendall"]
 _ALTERNATIVES = ("two-sided", "greater", "less")
+_METHODS = ("spearman", "pearson", "kendall")
 
 
-def _check_inputs(factor: pd.DataFrame, returns: pd.DataFrame) -> None:
-    if not isinstance(factor, pd.DataFrame):
-        raise TypeError(f"factor must be a pd.DataFrame, got {type(factor).__name__}")
-    if not isinstance(returns, pd.DataFrame):
-        raise TypeError(f"returns must be a pd.DataFrame, got {type(returns).__name__}")
+def _check_inputs(factor: pd.DataFrame, returns: pd.DataFrame, method: str = "spearman") -> None:
     # Forward returns are built from the rows of `returns`; a factor on
     # other dates would be scored against the wrong horizon.
-    if not factor.index.equals(returns.index):
-        raise ValueError("factor and returns must have the same index")
+    _check_same_shape(factor, returns, "factor", "returns")
+    if method not in _METHODS:
+        raise ValueError(f"method must be one of {_METHODS}, got {method!r}")
 
 
 def _check_alternative(alternative: str) -> None:
@@ -35,34 +35,97 @@ def _check_alternative(alternative: str) -> None:
         raise ValueError(f"alternative must be one of {_ALTERNATIVES}, got {alternative!r}")
 
 
+def _pearson_by_row(x: pd.DataFrame, y: pd.DataFrame) -> pd.Series:
+    """Pearson correlation of x and y on each row; both have the same missing cells.
+
+    NaN on a row with fewer than two values or with a constant x or y.
+    """
+    x_dev = x.sub(x.mean(axis=1), axis=0)
+    y_dev = y.sub(y.mean(axis=1), axis=0)
+    num = (x_dev * y_dev).sum(axis=1)
+    den = np.sqrt((x_dev ** 2).sum(axis=1) * (y_dev ** 2).sum(axis=1))
+    # Test for a constant row on the values: rounding can leave a constant
+    # row with tiny nonzero deviations that would correlate perfectly.
+    flat = x.max(axis=1).eq(x.min(axis=1)) | y.max(axis=1).eq(y.min(axis=1))
+    corr = (num / den.where(~flat & (den > 0))).clip(-1, 1)
+    return corr.where(x.count(axis=1) >= 2)
+
+
+def _within_groups(values: pd.DataFrame, groups: pd.DataFrame, method: str) -> pd.DataFrame:
+    """Values made comparable only within their group on each date.
+
+    Spearman: the rank within the group, centred and divided by the group's
+    size, so every group spans the same range. Pearson: the value minus its
+    group's mean. A group with one asset on a date is left out.
+    """
+    flat = _long(values)
+    keys = [flat.index.get_level_values(0), _long(groups).reindex(flat.index).to_numpy()]
+    by_group = flat.groupby(keys)
+    size = by_group.transform("count")
+    if method == "spearman":
+        result = (by_group.rank() - (size + 1) / 2) / size
+    else:
+        result = flat - by_group.transform("mean")
+    result = result[size > 1]
+    if result.empty:
+        return pd.DataFrame(np.nan, index=values.index, columns=values.columns)
+    return result.unstack().reindex(index=values.index, columns=values.columns)
+
+
+def _cross_sectional_ic(factor: pd.DataFrame, forward: pd.DataFrame, method: str, groups) -> pd.Series:
+    """Correlation across assets on each date, over the assets with both values (and a group)."""
+    if groups is None:
+        return factor.corrwith(forward, axis=1, method=method)
+    if method == "kendall":
+        raise ValueError("groups works with the spearman and pearson methods")
+    both = factor.notna() & forward.notna() & groups.notna()
+    x = _within_groups(factor.where(both), groups, method)
+    y = _within_groups(forward.where(both), groups, method)
+    return _pearson_by_row(x, y)
+
+
 def information_coefficient(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
-    method: Literal["spearman", "pearson", "kendall"] = "spearman") -> pd.Series:
+    method: Method = "spearman", groups: pd.Series | pd.DataFrame | None = None) -> pd.Series:
     """Cross-sectional correlation of the factor with the returns that follow.
 
     At each date t, the correlation across assets between the factor at t
-    and the forward return over t+1 .. t+periods. Spearman (the default) is
-    the usual rank IC.
+    and the forward return over t+1 .. t+periods, over the assets that have
+    both. Spearman (the default) is the usual rank IC.
+
+    With ``groups`` (e.g. sectors), assets are compared only with others in
+    their group on the same date, so a factor gets no credit for picking
+    the better group. Both the factor and the forward return are ranked
+    within each group, centred and scaled by the group's size (Spearman), or
+    demeaned within each group (Pearson), before the correlation is taken
+    across all assets. The result is close to the average of the
+    within-group ICs, weighted by group size.
 
     Args:
         factor: Factor values known at each date, dates x assets.
-        returns: Periodic returns on the same dates, dates x assets.
-            Assets are matched by column name.
+        returns: Periodic returns with the same index and columns.
         periods: Forward horizon in rows.
-        method: Correlation method passed to pandas.
+        method: "spearman", "pearson" or "kendall".
+        groups: Group labels, as a Series by asset or, for labels that
+            change through time, a DataFrame like ``factor``. Assets without
+            a group, and groups with a single asset on a date, are left
+            out. Not available with "kendall".
 
     Returns:
         IC by date, named "IC". NaN on a date with fewer than two assets
-        that have both values, which includes the last ``periods`` dates.
+        that have both values, which includes the last ``periods`` dates,
+        and on a date when either side is constant.
     """
-    _check_inputs(factor, returns)
+    _check_inputs(factor, returns, method)
     _check_positive_int(periods, "periods")
-    ic = factor.corrwith(forward_returns(returns, periods), axis=1, method=method)
+    if groups is not None:
+        groups = _group_frame(groups, factor)
+    ic = _cross_sectional_ic(factor, forward_returns(returns, periods), method, groups)
     ic.name = "IC"
     return ic
 
 
 def time_series_ic(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
-    method: Literal["spearman", "pearson", "kendall"] = "spearman") -> pd.Series:
+    method: Method = "spearman") -> pd.Series:
     """Correlation through time of each asset's factor with its forward return.
 
     A per-asset diagnostic rather than a test of the factor. For
@@ -70,15 +133,15 @@ def time_series_ic(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1
 
     Args:
         factor: Factor values known at each date, dates x assets.
-        returns: Periodic returns on the same dates, dates x assets.
+        returns: Periodic returns with the same index and columns.
         periods: Forward horizon in rows.
-        method: Correlation method passed to pandas.
+        method: "spearman", "pearson" or "kendall".
 
     Returns:
         IC by asset, named "IC". NaN for an asset with fewer than two dates
         that have both values.
     """
-    _check_inputs(factor, returns)
+    _check_inputs(factor, returns, method)
     _check_positive_int(periods, "periods")
     ic = factor.corrwith(forward_returns(returns, periods), axis=0, method=method)
     ic.name = "IC"
@@ -154,8 +217,8 @@ def _ic_stats(ic: pd.Series, alternative: str, overlap: int = 1) -> dict:
 
 
 def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
-    alternative: Alternative = "greater",
-    method: Literal["spearman", "pearson", "kendall"] = "spearman") -> pd.DataFrame:
+    alternative: Alternative = "two-sided", method: Method = "spearman",
+    groups: pd.Series | pd.DataFrame | None = None) -> pd.DataFrame:
     """Mean, dispersion and significance of the information coefficient.
 
     Columns:
@@ -179,12 +242,14 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
 
     Args:
         factor: Factor values known at each date, dates x assets.
-        returns: Periodic returns on the same dates, dates x assets.
+        returns: Periodic returns with the same index and columns.
         periods: Forward horizon in rows.
-        alternative: The alternative hypothesis of the tests: "greater"
-            (IC > 0, the default), "less" (for a factor expected to rank
-            backwards) or "two-sided".
-        method: Correlation method passed to pandas.
+        alternative: The alternative hypothesis of the tests: "two-sided"
+            (the default), "greater" (IC > 0, for a factor whose sign was
+            fixed before looking at the data) or "less".
+        method: "spearman", "pearson" or "kendall".
+        groups: Compare assets only within these groups; see
+            `information_coefficient`.
 
     Returns:
         One row, indexed by the horizon ("Periods").
@@ -193,16 +258,15 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
         ValueError: No date has an IC.
     """
     _check_alternative(alternative)
-    ic = information_coefficient(factor, returns, periods, method).dropna()
+    ic = information_coefficient(factor, returns, periods, method, groups).dropna()
     if ic.empty:
         raise ValueError("No date has an IC: each needs two assets with a factor and a forward return")
     return pd.DataFrame([_ic_stats(ic, alternative, overlap=periods)], index=pd.Index([periods], name="Periods"))
 
 
 def ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24, step: int = 1,
-    alternative: Alternative = "greater",
-    method: Literal["spearman", "pearson", "kendall"] = "spearman",
-    cumulative: bool = True) -> pd.DataFrame:
+    alternative: Alternative = "two-sided", method: Method = "spearman",
+    cumulative: bool = True, groups: pd.Series | pd.DataFrame | None = None) -> pd.DataFrame:
     """IC statistics at each horizon from 1 to ``max_periods``.
 
     Two ways to read "horizon k":
@@ -218,13 +282,16 @@ def ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
 
     Args:
         factor: Factor values known at each date, dates x assets.
-        returns: Periodic returns on the same dates, dates x assets.
+        returns: Periodic returns with the same index and columns.
         max_periods: The longest horizon, inclusive.
         step: Gap between horizons.
         alternative: See `ic_summary`.
-        method: Correlation method passed to pandas.
+        method: "spearman", "pearson" or "kendall".
         cumulative: Compounded return over the horizon (True) or the single
             return at its end (False).
+        groups: Compare assets only within these groups; see
+            `information_coefficient`. Groups that change through time are
+            taken on the factor's date.
 
     Returns:
         The `ic_summary` columns, one row per horizon ("Periods"). A horizon
@@ -232,17 +299,21 @@ def ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
         use the overlap-robust tests of `ic_summary`; single-period returns
         do not overlap, so marginal rows use the ordinary tests.
     """
-    _check_inputs(factor, returns)
+    _check_inputs(factor, returns, method)
     _check_positive_int(max_periods, "max_periods")
     _check_positive_int(step, "step")
     _check_alternative(alternative)
+    if groups is not None:
+        groups = _group_frame(groups, factor)
 
     def _row(periods: int) -> dict:
         if cumulative:
-            ic = information_coefficient(factor, returns, periods, method)
+            ic = information_coefficient(factor, returns, periods, method, groups)
             return _ic_stats(ic.dropna(), alternative, overlap=periods)
-        # The factor at t, moved to t+k-1, meets the one-period return at t+k.
-        ic = information_coefficient(factor.shift(periods - 1), returns, 1, method)
+        # The factor at t, moved to t+k-1, meets the one-period return at
+        # t+k; its groups move with it.
+        lagged = None if groups is None else groups.shift(periods - 1)
+        ic = information_coefficient(factor.shift(periods - 1), returns, 1, method, lagged)
         return _ic_stats(ic.dropna(), alternative)
 
     rows = {periods: _row(periods) for periods in range(1, max_periods + 1, step)}

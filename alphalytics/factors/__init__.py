@@ -8,12 +8,14 @@ builds the forward return it needs.
 - ic:        information coefficient, its summary statistics and decay
 - quantiles: quantile buckets and the returns each bucket earns
 - turnover:  factor autocorrelation and quantile turnover
+- portfolio: books with weights, a holding period and trading costs
 """
 
-from . import forward, ic, quantiles, turnover
+from . import forward, ic, portfolio, quantiles, turnover
 from .forward import *  # noqa: F401,F403
 from .ic import *  # noqa: F401,F403
+from .portfolio import *  # noqa: F401,F403
 from .quantiles import *  # noqa: F401,F403
 from .turnover import *  # noqa: F401,F403
 
-__all__ = [*forward.__all__, *ic.__all__, *quantiles.__all__, *turnover.__all__]
+__all__ = [*forward.__all__, *ic.__all__, *quantiles.__all__, *turnover.__all__, *portfolio.__all__]
