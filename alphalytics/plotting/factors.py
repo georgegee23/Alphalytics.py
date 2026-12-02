@@ -151,8 +151,12 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None):
 # =============== INFORMATION COEFFICIENT ============== #
 
 def plot_ic_series(ic: pd.Series, window: int, ax=None):
-    """The IC by date (left axis) and its rolling mean over ``window`` dates (right axis)."""
-    data = pd.concat([ic, ic.rolling(window).mean()], axis=1).dropna()
+    """The IC by date (left axis) and its rolling mean over ``window`` dates (right axis).
+
+    Every IC is drawn; the rolling mean starts once ``window`` ICs exist.
+    """
+    ic = ic.dropna()
+    data = pd.concat([ic, ic.rolling(window).mean()], axis=1)
     data.columns = ["IC", "Rolling Mean"]
 
     if ax is None:
@@ -293,13 +297,17 @@ def plot_ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, window: int, pe
 
 
 def plot_ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
-                  periods_label: str = "Periods"):
-    """Mean IC and its t-test p-value at each horizon from 1 to ``max_periods``."""
-    decay = ic_decay(factor, returns, max_periods)
+                  periods_label: str = "Periods", cumulative: bool = True):
+    """Mean IC and its t-test p-value at each horizon from 1 to ``max_periods``.
+
+    ``cumulative`` is passed to `ic_decay`: the compounded return over each
+    horizon (True) or the single return at its end (False).
+    """
+    decay = ic_decay(factor, returns, max_periods, cumulative=cumulative)
     fig, ax = plt.subplots(2, 1, sharex=True, figsize=(10, 5))
 
     decay['Mean'].plot(ax=ax[0], marker='o', linestyle='-', color='skyblue')
-    ax[0].set_title('IC Decay', fontsize=14)
+    ax[0].set_title('IC Decay' if cumulative else 'IC Decay (single period at each lag)', fontsize=14)
     ax[0].set_ylabel('Mean IC')
     ax[0].grid(True, linestyle='--', alpha=0.7)
     ax[0].axhline(y=0.0, color='red', linestyle='--', alpha=0.5)
@@ -364,7 +372,7 @@ def plot_quantile_forward_returns(quantiles: pd.DataFrame, returns: pd.DataFrame
 
 
 def plot_quantile_turnover(quantiles: pd.DataFrame, periods_per_year: int = None, figsize=(10, 4)):
-    """Mean turnover of each quantile per period, times ``periods_per_year``."""
+    """Mean one-sided turnover of each quantile per period (`quantile_turnover`), times ``periods_per_year``."""
     if periods_per_year is None:
         periods_per_year = _infer_periods_per_year(quantiles.index)
     annual = quantile_turnover(quantiles).mean() * periods_per_year

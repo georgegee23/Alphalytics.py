@@ -5,7 +5,8 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import ttest_1samp
+from scipy.stats import binomtest, ttest_1samp, wilcoxon
+from scipy.stats import t as student_t
 
 from alphalytics.factors import (
     forward_returns,
@@ -105,6 +106,31 @@ class TestICSummary:
         assert row["IC > 0"] == pytest.approx((ic > 0).mean())
         assert row["Observations"] == len(ic)
 
+    def test_overlapping_horizon_uses_robust_tests(self, predictive):
+        factor, returns = predictive
+        periods = 4
+        row = ic_summary(factor, returns, periods, alternative="two-sided").iloc[0]
+        ic = information_coefficient(factor, returns, periods).dropna()
+
+        # Newey-West with periods - 1 lags, Bartlett weights, n - 1 divisor.
+        x = ic.to_numpy()
+        e = x - x.mean()
+        lr = sum(e[t] * e[t] for t in range(len(e)))
+        for k in (1, 2, 3):
+            lr += 2 * (1 - k / 4) * sum(e[t] * e[t - k] for t in range(k, len(e)))
+        lr /= len(x) - 1
+        t_nw = x.mean() / np.sqrt(lr / len(x))
+        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_nw), len(x) - 1))
+        assert row["T P-Value"] != pytest.approx(ttest_1samp(ic, 0).pvalue)
+
+        # Rank tests on ICs whose forward windows do not overlap.
+        sample = ic.iloc[::periods]
+        assert row["Wilcoxon P-Value"] == pytest.approx(wilcoxon(sample).pvalue)
+        assert row["Sign P-Value"] == pytest.approx(binomtest(int((sample > 0).sum()), len(sample)).pvalue)
+        # Descriptive columns still use every IC.
+        assert row["Observations"] == len(ic)
+        assert row["IC > 0"] == pytest.approx((ic > 0).mean())
+
     def test_constant_ic(self, asset_returns):
         row = ic_summary(asset_returns.shift(-1), asset_returns).iloc[0]
         assert row["Mean"] == pytest.approx(1.0)
@@ -129,6 +155,17 @@ class TestICDecay:
         for periods in (1, 3):
             pd.testing.assert_series_equal(
                 decay.loc[periods], ic_summary(factor, returns, periods).iloc[0], check_names=False)
+
+    def test_marginal_uses_the_single_return_at_each_lag(self, predictive):
+        factor, returns = predictive
+        decay = ic_decay(factor, returns, max_periods=3, cumulative=False)
+        lag3 = information_coefficient(factor.shift(2), returns).dropna()
+        assert decay.loc[3, "Mean"] == pytest.approx(lag3.mean())
+        assert decay.loc[3, "T P-Value"] == pytest.approx(ttest_1samp(lag3, 0, alternative="greater").pvalue)
+        # Lag 1 is the same either way.
+        pd.testing.assert_series_equal(decay.loc[1], ic_decay(factor, returns, 1).loc[1])
+        # The factor only knows next period's return: later single periods have no edge.
+        assert decay.loc[1, "Mean"] > 0.5 > abs(decay.loc[3, "Mean"])
 
     def test_is_forward(self):
         idx = pd.date_range("2020-01-31", periods=24, freq="ME")
@@ -277,6 +314,12 @@ class TestQuantileTurnover:
         result = quantile_turnover(book, quantile=1)
         assert pd.isna(result.iloc[0])
         assert result.iloc[1] == pytest.approx(2 / 3)
+
+    def test_one_sided(self):
+        # One of four names replaced: a quarter of the book, not 1 - 3/5.
+        book = pd.DataFrame({"A": [1, 1], "B": [1, 1], "C": [1, 1], "D": [1, 2], "E": [2, 1]})
+        assert quantile_turnover(book, quantile=1).iloc[1] == pytest.approx(0.25)
+        assert quantile_turnover(book, quantile=2).iloc[1] == pytest.approx(1.0)
 
     def test_zero_holdings_gives_nan(self, monthly_index):
         data = pd.DataFrame(2, index=monthly_index[:5], columns=["A", "B", "C"])

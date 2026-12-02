@@ -16,7 +16,7 @@ from alphalytics.returns import performance_table
 from alphalytics.returns import annualized_return_common_inception
 from alphalytics.returns.ratios import sharpe_ratio, sortino_ratio
 from alphalytics.returns import annualized_volatility, annualized_return_since_inception
-from alphalytics.factors import ic_decay, quantile_returns, to_quantiles
+from alphalytics.factors import ic_decay, information_coefficient, quantile_returns, to_quantiles
 from alphalytics.plotting.factors import (
     plot_ic_decay, plot_ic_summary, plot_quantile_forward_returns,
     plot_quantile_risk_metrics, plot_quantile_turnover,
@@ -257,6 +257,9 @@ class TestFactorPlots:
     def test_ic_plots(self, factor_data):
         factor, returns = factor_data
         fig, axes = plot_ic_summary(factor, returns, window=12, periods=2)
+        # The IC series is drawn from its first date, not from the first rolling mean.
+        ic = information_coefficient(factor, returns, 2).dropna()
+        assert axes[2].get_lines()[0].get_ydata() == pytest.approx(ic.to_numpy())
         plt.close(fig)
         fig, ax = plot_ic_decay(factor, returns, max_periods=4)
         assert ax[0].get_lines()[0].get_ydata() == pytest.approx(

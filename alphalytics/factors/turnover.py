@@ -29,14 +29,14 @@ def factor_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:
     """
     _check_frame(factor, "factor")
     _check_positive_int(lag, "lag")
-    result = {}
-    # A factor that does not vary has no autocorrelation: NaN, without
-    # NumPy's divide-by-zero warning for every such asset and lag.
+    # Pearson correlation of each column with itself lag rows earlier, over
+    # the dates where both are present (as Series.autocorr). A factor that
+    # does not vary has no autocorrelation: NaN, without NumPy's
+    # divide-by-zero warning for every such asset and lag.
     with np.errstate(divide="ignore", invalid="ignore"):
-        for column in factor.columns:
-            series = factor[column]
-            result[column] = np.nan if series.count() <= lag + 1 else series.autocorr(lag=lag)
-    return pd.Series(result, dtype=float)
+        result = factor.corrwith(factor.shift(lag), axis=0).astype(float)
+    result = result.replace([np.inf, -np.inf], np.nan)
+    return result.where(factor.count() > lag + 1)
 
 
 def factor_autocorrelation_decay(factor: pd.DataFrame, max_lag: int = 12) -> pd.Series:
@@ -81,28 +81,28 @@ def factor_rank_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series
 def _single_quantile_turnover(quantiles: pd.DataFrame, quantile) -> pd.Series:
     """`quantile_turnover` for one label, on the dates with any label."""
     quantiles = quantiles.dropna(how="all")
-    # 1 where the asset is in the quantile. NaN membership is not a holding.
-    held = (quantiles == quantile).astype(float)
-    previous = held.shift(1)
+    # NaN membership is not a holding.
+    held = quantiles == quantile
+    held_prev = held.shift(1, fill_value=False)
 
-    held_now = held > 0
-    held_prev = previous.fillna(0.0) > 0
-    # The first date has no prior book. An empty union (nobody held on
-    # either date) is undefined, not zero turnover.
-    has_history = previous.notna().any(axis=1)
-    union = (held_now | held_prev).sum(axis=1).astype(float)
-    intersection = (held_now & held_prev).sum(axis=1).astype(float)
-    turnover = 1 - intersection / union.where(union > 0)
-    return turnover.where(has_history)
+    size = held.sum(axis=1).astype(float)
+    entered = (held & ~held_prev).sum(axis=1).astype(float)
+    # An empty quantile has no share of names to replace: undefined, not 0.
+    turnover = entered / size.where(size > 0)
+    # The first date has no prior book.
+    return turnover.where(pd.Series(np.arange(len(held)) > 0, index=held.index))
 
 
 def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
     """Turnover of quantile membership from each date to the next.
 
-    Turnover is ``1 - |intersection| / |union|`` of the names in a quantile
-    on two consecutive dates, so names that enter count as well as names
-    that leave. The first date is NaN, as is a date when nobody is in the
-    quantile on either side.
+    Turnover is the share of the names in a quantile that were not in it on
+    the previous date: ``|new names| / |names now|``, the usual one-sided
+    measure (as in alphalens). A full replacement is 1. For a quantile that
+    keeps its size, names that leave equal names that enter, so this is
+    also the share of the book sold. Multiply the mean by periods per year
+    for an annual figure. The first date is NaN, as is a date when nobody
+    is in the quantile.
 
     Args:
         quantiles: Quantile labels, one row per date and one column per asset.
