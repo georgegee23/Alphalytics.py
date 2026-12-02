@@ -1,5 +1,7 @@
 """Tests for alphalytics.factors — forward returns, IC, quantiles, turnover."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -241,6 +243,14 @@ class TestFactorAutocorrelation:
         result = factor_autocorrelation(frame, lag=1)
         assert result["A"] == pytest.approx(frame["A"].autocorr(lag=1))
         assert result["A"] != pytest.approx(frame["A"].dropna().autocorr(lag=1))
+
+    def test_constant_asset_is_nan_without_warning(self, monthly_index):
+        frame = pd.DataFrame({"Flat": 1.0, "Trend": np.arange(36.0)}, index=monthly_index)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = factor_autocorrelation(frame)
+        assert np.isnan(result["Flat"])
+        assert result["Trend"] == pytest.approx(1.0)
 
     def test_decay_includes_max_lag(self, factor_df):
         result = factor_autocorrelation_decay(factor_df, max_lag=5)

@@ -51,29 +51,29 @@ def plot_quantile_risk_metrics(quantile_returns: pd.DataFrame, benchmark: pd.Ser
         periods_per_year = _infer_periods_per_year(quantile_returns.index)
 
     capm_stats = capm_table(quantile_returns, benchmark=benchmark, periods_per_year=periods_per_year)
+    # (title, values, percent axis). Ratio axes keep matplotlib's own tick
+    # labels: a fixed one-decimal format would print a 0.25 tick as "0.2".
     panels = [
-        ("Annualized Return", annualized_return_since_inception(quantile_returns, periods_per_year=periods_per_year), "pct"),
-        ("Volatility", annualized_volatility(quantile_returns, periods_per_year=periods_per_year), "pct"),
-        ("Sharpe Ratio", sharpe_ratio(quantile_returns, periods_per_year=periods_per_year), "ratio"),
-        ("Beta", capm_stats["Beta"], None),
-        ("Annualized Alpha", capm_stats["Annualized Alpha"], "pct"),
-        ("Tail Ratio", tail_ratio(quantile_returns), None),
-        ("Sortino Ratio", sortino_ratio(quantile_returns, periods_per_year=periods_per_year), "ratio"),
-        ("Calmar Ratio", calmar_ratio(quantile_returns, periods_per_year=periods_per_year), "ratio"),
-        ("Max Drawdown", max_drawdown(quantile_returns).abs(), "pct"),
+        ("Annualized Return", annualized_return_since_inception(quantile_returns, periods_per_year=periods_per_year), True),
+        ("Volatility", annualized_volatility(quantile_returns, periods_per_year=periods_per_year), True),
+        ("Sharpe Ratio", sharpe_ratio(quantile_returns, periods_per_year=periods_per_year), False),
+        ("Beta", capm_stats["Beta"], False),
+        ("Annualized Alpha", capm_stats["Annualized Alpha"], True),
+        ("Tail Ratio", tail_ratio(quantile_returns), False),
+        ("Sortino Ratio", sortino_ratio(quantile_returns, periods_per_year=periods_per_year), False),
+        ("Calmar Ratio", calmar_ratio(quantile_returns, periods_per_year=periods_per_year), False),
+        ("Max Drawdown", max_drawdown(quantile_returns).abs(), True),
     ]
 
     fig = plt.figure(figsize=(10, 10))
     gs = fig.add_gridspec(4, 3, height_ratios=[0.75, 0.75, 0.75, 2])
 
     axes = []
-    for i, (title, values, fmt) in enumerate(panels):
+    for i, (title, values, percent) in enumerate(panels):
         ax = fig.add_subplot(gs[i // 3, i % 3])
         values.plot.bar(ax=ax, title=title, width=width, fontsize=fontsize, xlabel="")
-        if fmt == "pct":
+        if percent:
             ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
-        elif fmt == "ratio":
-            ax.yaxis.set_major_formatter(mtick.StrMethodFormatter("{x:.1f}"))
         ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
         axes.append(ax)
 
@@ -267,12 +267,14 @@ def plot_ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, window: int, pe
     plot_ic_series(ic, window=window, ax=ax3)
 
     row = stats.iloc[0]
+    # Ten columns share the width: break the long headers onto two lines.
+    headers = [{"Observations": "Obs."}.get(col, col.replace(" P-Value", "\nP-Value")) for col in stats.columns]
     plot_table = ax3.table(
         cellText=[[_format_stat(col, row[col]) for col in stats.columns]],
-        colLabels=list(stats.columns),
+        colLabels=headers,
         loc="bottom",
         cellLoc="center",
-        bbox=[0, -0.40, 1, 0.15]
+        bbox=[0, -0.45, 1, 0.2]
     )
 
     plot_table.auto_set_font_size(False)

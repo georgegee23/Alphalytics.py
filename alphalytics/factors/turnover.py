@@ -25,14 +25,17 @@ def factor_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:
 
     Returns:
         Autocorrelation by asset. NaN for an asset with ``lag + 1`` or
-        fewer values.
+        fewer values, or whose values do not vary over the overlap.
     """
     _check_frame(factor, "factor")
     _check_positive_int(lag, "lag")
     result = {}
-    for column in factor.columns:
-        series = factor[column]
-        result[column] = np.nan if series.count() <= lag + 1 else series.autocorr(lag=lag)
+    # A factor that does not vary has no autocorrelation: NaN, without
+    # NumPy's divide-by-zero warning for every such asset and lag.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for column in factor.columns:
+            series = factor[column]
+            result[column] = np.nan if series.count() <= lag + 1 else series.autocorr(lag=lag)
     return pd.Series(result, dtype=float)
 
 
