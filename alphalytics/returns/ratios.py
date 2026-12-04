@@ -9,7 +9,7 @@ from typing import Literal, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 from ._annualize import DateLike, _check_annualize
 from .performance import annualized_return_since_inception
 from .volatility import downside_variance
@@ -17,6 +17,7 @@ from .drawdowns import max_drawdown, ulcer_index
 from .distribution import cvar
 
 
+@_checks_dates
 def sharpe_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     periods_per_year: int = None, annualize: bool = True) -> Union[float, pd.Series]:
     """
@@ -51,6 +52,7 @@ def sharpe_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     return ratio * np.sqrt(periods_per_year)
 
 
+@_checks_dates
 def sortino_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     periods_per_year: int = None, ddof: int = 0,
     annualize: bool = True) -> Union[float, pd.Series]:
@@ -95,6 +97,7 @@ def sortino_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     return sortino.iloc[0] if is_series else sortino
 
 
+@_checks_dates
 def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
     periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
@@ -129,6 +132,7 @@ def calmar_ratio(returns: Union[pd.Series, pd.DataFrame],
     return ann_ret / mdd
 
 
+@_checks_dates
 def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
@@ -182,6 +186,7 @@ def martin_ratio(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     return (ann_ret - ann_rfr) / ui
 
 
+@_checks_dates
 def starr(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     alpha: float = 0.95, annualize: bool = True,
     periods_per_year: int = None) -> Union[float, pd.Series]:
@@ -234,6 +239,7 @@ def starr(returns: Union[pd.Series, pd.DataFrame], rfr: float = 0.0,
     return (ann_ret - ann_rfr) / (es_abs * np.sqrt(periods_per_year))
 
 
+@_checks_dates
 def rachev_ratio(returns: Union[pd.Series, pd.DataFrame],
     alpha: float = 0.95) -> Union[float, pd.Series]:
     """
@@ -272,6 +278,7 @@ def rachev_ratio(returns: Union[pd.Series, pd.DataFrame],
     return upper / lower
 
 
+@_checks_dates
 def tail_ratio(returns: Union[pd.Series, pd.DataFrame],
     upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
     """
@@ -315,6 +322,7 @@ def tail_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_up / avg_lo)
 
 
+@_checks_dates
 def omega_ratio(returns: Union[pd.Series, pd.DataFrame],
     mar: Union[float, pd.Series] = 0.0) -> Union[float, pd.Series]:
 

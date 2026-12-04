@@ -101,6 +101,48 @@ class TestPortfolioReturns:
         # A is gone until the next rebalance, so its +50% is not earned.
         assert book.loc[idx[2], "Gross"] == pytest.approx(0.02)
 
+    def test_book_whose_assets_all_leave_holds_cash(self):
+        idx = pd.date_range("2020-01-31", periods=7, freq="ME")
+        weights = frame([[1.0, 0.0]] * 7, idx)
+        returns = frame([[0, 0], [np.nan, 0.03], [0.10, 0.03], [0.20, 0.03],
+                         [0.05, 0.03], [0.01, 0.03], [0.02, 0.03]], idx)
+        book = portfolio_returns(weights, returns, holding=3, cost=0.01)
+        # A, the only asset held, has no return at t1: the book is cash until t3's rebalance.
+        assert book.index.equals(idx[1:])
+        assert book.loc[idx[1:4], "Gross"].tolist() == [0.0, 0.0, 0.0]
+        # Buying the whole book from cash sells nothing: turnover 0.5, cost = cost x 1.
+        assert book.loc[idx[4], "Turnover"] == 0.5
+        assert book.loc[idx[4], "Cost"] == pytest.approx(0.01)
+        assert book.loc[idx[4], "Gross"] == pytest.approx(0.05)
+        assert book.loc[idx[5], "Turnover"] == 0.0
+
+    def test_wiped_out_book_holds_cash(self, idx):
+        book = portfolio_returns(frame([[1.0, 0.0]] * 4, idx),
+                                 frame([[0, 0], [-1.0, 0.1], [0.5, 0.1], [0.5, 0.1]], idx), holding=4)
+        assert book["Gross"].tolist() == [-1.0, 0.0, 0.0]
+
+    def test_internal_blank_row_raises(self, idx):
+        weights = frame([[0.5, 0.5]] * 4, idx)
+        returns = frame([[0.01, 0.02], [np.nan, np.nan], [0.01, 0.02], [0.01, 0.02]], idx)
+        with pytest.raises(ValueError, match="no values on 2020-02-29, between"):
+            portfolio_returns(weights, returns)
+        returns.iloc[2] = np.nan
+        with pytest.raises(ValueError, match=r"2020-02-29 \(and 1 other dates\)"):
+            portfolio_returns(weights, returns)
+
+    def test_leading_and_trailing_blank_rows_are_allowed(self):
+        idx = pd.date_range("2020-01-31", periods=7, freq="ME")
+        weights = frame([[0.5, 0.5]] * 7, idx)
+        returns = frame([[np.nan, np.nan], [np.nan, np.nan], [0.01, 0.03], [0.0, 0.0],
+                         [0.02, 0.04], [np.nan, np.nan], [np.nan, np.nan]], idx)
+        book = portfolio_returns(weights, returns, holding=2)
+        # Formed at t1, the day before returns start, and rebalanced at t3: its trade shows at t4.
+        assert book.index.equals(idx[2:5])
+        assert np.isnan(book.loc[idx[2], "Turnover"])
+        assert book.loc[idx[3], "Turnover"] == 0.0
+        assert book.loc[idx[4], "Turnover"] > 0
+        assert portfolio_returns(weights, returns * np.nan).empty
+
     def test_rebalance_without_target_keeps_the_book(self, idx):
         weights = frame([[0.5, 0.5], [0, 0], [0, 0], [0, 0]], idx)
         returns = frame([[0, 0], [0.10, -0.10], [0.0, 0.20], [0, 0]], idx)
@@ -144,6 +186,24 @@ class TestLongShortReturns:
         q_returns = quantile_returns(quantiles, asset_returns)
         pd.testing.assert_series_equal(spread["Long"], q_returns["Q1"].loc[spread.index], check_names=False)
 
+    def test_a_leg_that_empties_keeps_the_other_legs_dates(self):
+        idx = pd.date_range("2020-01-31", periods=5, freq="ME")
+        quantiles = frame([[1, 2, 2]] * 5, idx, "ABC")
+        returns = frame([[0, 0, 0], [np.nan, 0.02, 0.04], [0.01, 0.02, 0.04],
+                         [0.01, 0.02, 0.04], [0.01, 0.02, 0.04]], idx, "ABC")
+        spread = long_short_returns(quantiles, returns, holding=2)
+        assert spread.index.equals(idx[1:])
+        assert spread.loc[idx[1], "Long"] == pytest.approx(0.03)
+        assert spread.loc[idx[1:3], "Short"].tolist() == [0.0, 0.0]
+        assert spread.loc[idx[4], "Short Turnover"] == 0.0
+        assert spread.loc[idx[3], "Short Turnover"] == 0.5
+
+    def test_internal_blank_row_raises(self, factor_df, asset_returns):
+        quantiles = to_quantiles(factor_df, 3)
+        asset_returns.iloc[5] = np.nan
+        with pytest.raises(ValueError, match="no values on"):
+            long_short_returns(quantiles, asset_returns)
+
     def test_bad_legs(self, factor_df, asset_returns):
         quantiles = to_quantiles(factor_df, 3)
         with pytest.raises(ValueError):
@@ -152,3 +212,14 @@ class TestLongShortReturns:
             long_short_returns(quantiles, asset_returns, long=7)
         with pytest.raises(ValueError):
             long_short_returns(quantiles * np.nan, asset_returns)
+
+
+class TestDateOrder:
+    def test_unsorted_or_repeated_dates_raise(self, idx):
+        weights, returns = frame([[0.5, 0.5]] * 4, idx), frame([[0.01, 0.02]] * 4, idx)
+        shuffled = idx[[0, 2, 1, 3]]
+        with pytest.raises(ValueError, match="weights has dates out of order"):
+            portfolio_returns(weights.set_axis(shuffled), returns.set_axis(shuffled))
+        repeated = idx[[0, 1, 1, 3]]
+        with pytest.raises(ValueError, match="more than one row for 2020-02-29"):
+            portfolio_returns(weights.set_axis(repeated), returns.set_axis(repeated))

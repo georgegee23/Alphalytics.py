@@ -16,6 +16,7 @@ from alphalytics.factors import (
     factor_autocorrelation, factor_autocorrelation_decay, factor_rank_autocorrelation,
     quantile_turnover,
 )
+from alphalytics.factors.ic import _overlap_t_pvalue
 
 
 @pytest.fixture
@@ -59,6 +60,32 @@ class TestForwardReturns:
         for bad in (0, -1, 1.5, True):
             with pytest.raises(ValueError):
                 forward_returns(asset_returns, bad)
+
+    def test_unsorted_or_repeated_dates_raise(self, asset_returns):
+        with pytest.raises(ValueError, match="out of order"):
+            forward_returns(asset_returns.iloc[::-1])
+        with pytest.raises(ValueError, match="more than one row"):
+            forward_returns(asset_returns.iloc[[0, 1, 1, 2]])
+
+
+class TestDateOrder:
+    """Every factor function refuses unsorted or repeated dates."""
+
+    def test_factor_functions(self, factor_df, asset_returns):
+        shuffled = factor_df.index[np.r_[1, 0, 2:len(factor_df)]]
+        bad_factor = factor_df.set_axis(shuffled)
+        bad_returns = asset_returns.set_axis(shuffled)
+        with pytest.raises(ValueError, match="factor has dates out of order"):
+            information_coefficient(bad_factor, bad_returns)
+        with pytest.raises(ValueError, match="factor has dates out of order"):
+            to_quantiles(bad_factor, 3)
+        with pytest.raises(ValueError, match="out of order"):
+            factor_rank_autocorrelation(bad_factor)
+        quantiles = to_quantiles(factor_df, 3).set_axis(shuffled)
+        with pytest.raises(ValueError, match="quantiles has dates out of order"):
+            quantile_returns(quantiles, bad_returns)
+        with pytest.raises(ValueError, match="quantiles has dates out of order"):
+            quantile_turnover(quantiles, 1)
 
 
 class TestInformationCoefficient:
@@ -192,15 +219,16 @@ class TestICSummary:
         row = ic_summary(factor, returns, periods, alternative="two-sided").iloc[0]
         ic = information_coefficient(factor, returns, periods).dropna()
 
-        # Newey-West with periods - 1 lags, Bartlett weights, n - 1 divisor.
+        # Hansen-Hodrick: autocovariances up to lag periods - 1 in full, n - 1 divisor.
         x = ic.to_numpy()
         e = x - x.mean()
         lr = sum(e[t] * e[t] for t in range(len(e)))
         for k in (1, 2, 3):
-            lr += 2 * (1 - k / 4) * sum(e[t] * e[t - k] for t in range(k, len(e)))
+            lr += 2 * sum(e[t] * e[t - k] for t in range(k, len(e)))
+        assert lr > 0
         lr /= len(x) - 1
-        t_nw = x.mean() / np.sqrt(lr / len(x))
-        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_nw), len(x) - 1))
+        t_hh = x.mean() / np.sqrt(lr / len(x))
+        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_hh), len(x) - 1))
         assert row["T P-Value"] != pytest.approx(ttest_1samp(ic, 0).pvalue)
 
         # Rank tests on ICs whose forward windows do not overlap.
@@ -210,6 +238,24 @@ class TestICSummary:
         # Descriptive columns still use every IC.
         assert row["Observations"] == len(ic)
         assert row["IC > 0"] == pytest.approx((ic > 0).mean())
+
+    def test_hansen_hodrick_falls_back_to_newey_west(self):
+        # ICs that swing sign every period: the autocovariances in full sum
+        # to a negative variance, the Bartlett-weighted ones do not.
+        rng = np.random.default_rng(3)
+        x = np.empty(200)
+        x[0] = 0.0
+        for t in range(1, len(x)):
+            x[t] = -0.8 * x[t - 1] + rng.normal()
+        x += 0.3
+        ic = pd.Series(x)
+        e = x - x.mean()
+        gamma0, gamma1 = e @ e, e[1:] @ e[:-1]
+        assert gamma0 + 2 * gamma1 < 0
+        nw = (gamma0 + 2 * 0.5 * gamma1) / (len(x) - 1)
+        t_nw = x.mean() / np.sqrt(nw / len(x))
+        assert _overlap_t_pvalue(ic, 2, "two-sided") == pytest.approx(2 * student_t.sf(abs(t_nw), len(x) - 1))
+        assert _overlap_t_pvalue(ic, 1, "two-sided") == pytest.approx(ttest_1samp(x, 0).pvalue)
 
     def test_constant_ic(self, asset_returns):
         row = ic_summary(asset_returns.shift(-1), asset_returns).iloc[0]
@@ -282,10 +328,38 @@ class TestToQuantiles:
         factor = pd.DataFrame({"A": [1.0, 3.0, 5.0], "B": [2.0, 4.0, 6.0]}, index=idx)
         assert to_quantiles(factor, n_quantiles=2).equals(to_quantiles(factor, n_quantiles=2, axis=1))
 
-    def test_collapsed_bins_are_nan(self):
-        idx = pd.date_range("2020-01-31", periods=1, freq="ME")
-        factor = pd.DataFrame([[1.0, 1.0, 1.0, 1.0]], index=idx, columns=list("ABCD"))
-        assert to_quantiles(factor, n_quantiles=4).isna().all().all()
+    @staticmethod
+    def _rows(*rows):
+        idx = pd.date_range("2020-01-31", periods=len(rows), freq="ME")
+        return pd.DataFrame(rows, index=idx, dtype=float)
+
+    def test_same_buckets_as_qcut(self):
+        rng = np.random.default_rng(7)
+        # 23 assets in 5 buckets: no value sits on a bucket boundary.
+        factor = pd.DataFrame(rng.normal(size=(6, 23)))
+        expected = factor.apply(lambda row: pd.qcut(row, 5, labels=False) + 1, axis=1).astype(float)
+        pd.testing.assert_frame_equal(to_quantiles(factor, 5), expected)
+
+    def test_value_on_a_boundary_goes_to_the_lower_bucket(self):
+        # The 1/3 and 2/3 quantiles of 0 .. 6 are exactly 2 and 4.
+        result = to_quantiles(self._rows([10, 20, 30, 40], [0, 1, 2, 3, 4, 5, 6]), 3)
+        assert result.iloc[0, :4].tolist() == [1, 1, 2, 3]
+        assert result.iloc[1].tolist() == [1, 1, 1, 2, 2, 3, 3]
+
+    def test_ties_share_the_label_of_their_average_position(self):
+        result = to_quantiles(self._rows([0, 0, 0, 0, 0, 0, 1, 2, 3, 4], [0] * 5 + [1] * 5), 5)
+        # Six zeros sit at positions 0-5, on average 2.5 of 9: bucket 2. Q1
+        # and Q3 are empty that date, but no date is dropped.
+        assert result.iloc[0].tolist() == [2, 2, 2, 2, 2, 2, 4, 4, 5, 5]
+        assert result.iloc[1].tolist() == [2] * 5 + [4] * 5
+
+    def test_constant_or_short_slice_is_nan(self):
+        result = to_quantiles(self._rows([1, 1, 1, 1], [1, 2, 3, np.nan]), 4)
+        assert result.isna().all().all()
+        assert to_quantiles(self._rows([5, 6, np.nan, 7]), 3).iloc[0].tolist()[:2] == [1, 2]
+
+    def test_axis_0_ranks_each_column(self, factor_df):
+        pd.testing.assert_frame_equal(to_quantiles(factor_df, 4, axis=0), to_quantiles(factor_df.T, 4).T)
 
 
 class TestGroupedQuantiles:
@@ -315,6 +389,13 @@ class TestGroupedQuantiles:
         # A has no group, and z has one asset: too few for two bins.
         assert result[["A", "H"]].isna().all().all()
         assert result.iloc[0, 1:7].tolist() == [1, 1, 2, 1, 1, 2]
+
+    def test_one_group_is_the_whole_cross_section(self, factor_df):
+        factor = factor_df.round(0)  # plenty of ties
+        factor.iloc[3] = 1.0         # a constant date
+        factor.iloc[5, :8] = np.nan  # a date too short to bucket
+        groups = pd.Series("all", index=factor.columns)
+        pd.testing.assert_frame_equal(to_quantiles(factor, 3, groups=groups), to_quantiles(factor, 3))
 
     def test_groups_need_axis_1(self, factor):
         with pytest.raises(ValueError):
@@ -375,6 +456,17 @@ class TestQuantileReturns:
             quantile_returns(quantiles, asset_returns, weight_by=-asset_returns.abs())
         with pytest.raises(ValueError):
             quantile_returns(quantiles, asset_returns, weight_by=asset_returns.abs().iloc[1:])
+
+    def test_internal_blank_row_raises(self, factor_df, asset_returns):
+        quantiles = to_quantiles(factor_df, n_quantiles=3)
+        blank = asset_returns.copy()
+        blank.iloc[[0, 4, -1]] = np.nan
+        with pytest.raises(ValueError, match=f"no values on {blank.index[4].date()}, between"):
+            quantile_returns(quantiles, blank)
+        # Blank rows at the ends are allowed.
+        blank.iloc[4] = asset_returns.iloc[4]
+        result = quantile_returns(quantiles, blank)
+        assert result.index.equals(blank.index[1:-1])
 
 
 class TestQuantileForwardReturns:

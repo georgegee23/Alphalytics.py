@@ -1,4 +1,7 @@
 
+import functools
+import inspect
+
 import pandas as pd
 import numpy as np
 
@@ -244,3 +247,48 @@ __all__ = [
     "detect_internal_nan",
     "fill_first_nan",
 ]
+
+
+# =============== DATE CHECKS ============== #
+
+def _date_label(value) -> str:
+    """A date as text: just the day when it has no time of day."""
+    if isinstance(value, pd.Timestamp) and value == value.normalize():
+        return str(value.date())
+    return str(value)
+
+
+def _check_dates(index: pd.Index, name: str) -> None:
+    """Raise unless the dates (rows) of ``name`` are unique and in ascending order.
+
+    Every function reads rows in order, so shuffled or repeated dates would
+    give a plausible but wrong answer. Sorting quietly is not done: two rows
+    for one date cannot be resolved, and out-of-order dates usually mean
+    the data went wrong upstream.
+    """
+    if index.is_unique and index.is_monotonic_increasing:
+        return
+    if not index.is_unique:
+        repeated = index[index.duplicated()][0]
+        raise ValueError(f"{name} has more than one row for {_date_label(repeated)}; keep one row per date")
+    raise ValueError(f"{name} has dates out of order; sort it first, e.g. {name} = {name}.sort_index()")
+
+
+def _checks_dates(func):
+    """Run `_check_dates` on the ``returns`` and ``benchmark`` arguments of ``func``.
+
+    Only pandas objects are checked; an array has no dates to check.
+    """
+    signature = inspect.signature(func)
+    names = [name for name in ("returns", "benchmark") if name in signature.parameters]
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        arguments = signature.bind_partial(*args, **kwargs).arguments
+        for name in names:
+            value = arguments.get(name)
+            if isinstance(value, (pd.Series, pd.DataFrame)):
+                _check_dates(value.index, name)
+        return func(*args, **kwargs)
+
+    return wrapper

@@ -5,7 +5,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 from ._annualize import DateLike, InsufficientHistoryError, _check_annualize
 from .performance import (
     trailing_return, ytd_return, annualized_return, annualized_return_common_inception, _calendar_trailing_return,
@@ -21,6 +21,7 @@ from .consistency import (
 )
 
 
+@_checks_dates
 def performance_table(returns: pd.DataFrame, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
     start: DateLike | None = None) -> pd.DataFrame:
@@ -118,6 +119,7 @@ def _performance_table_calendar(returns: pd.DataFrame, start) -> pd.DataFrame:
     return pd.concat([m1, m3, ytd, *years, si], axis=1)
 
 
+@_checks_dates
 def consistency_table(returns: pd.DataFrame | pd.Series, benchmark: pd.Series,
     periods_per_year: int = None) -> pd.DataFrame:
     """Evaluates the relative consistency and active risk of one or multiple strategies.
@@ -159,6 +161,7 @@ def consistency_table(returns: pd.DataFrame | pd.Series, benchmark: pd.Series,
     return pd.DataFrame(results).T
 
 
+@_checks_dates
 def asymmetry_table(returns: pd.DataFrame | pd.Series,
     benchmark: pd.Series) -> pd.DataFrame:
     """Evaluates the up/down asymmetry and payoff profile of one or multiple strategies.
@@ -202,6 +205,7 @@ def asymmetry_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
+@_checks_dates
 def risk_adjusted_return_table(returns: pd.DataFrame | pd.Series,
     benchmark: pd.Series, rfr: float = 0.0,
     periods_per_year: int = None, alpha: float = 0.95) -> pd.DataFrame:
@@ -251,6 +255,7 @@ def risk_adjusted_return_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
+@_checks_dates
 def dispersion_table(returns: pd.DataFrame | pd.Series,
     window: int = 36, periods_per_year: int = None, mar: float = 0.0,
     normalized_vov: bool = True) -> pd.DataFrame:
@@ -302,6 +307,7 @@ def dispersion_table(returns: pd.DataFrame | pd.Series,
     return pd.DataFrame(results).T
 
 
+@_checks_dates
 def distribution_table(returns: pd.DataFrame | pd.Series,
     tail_quantile: float = 0.05) -> pd.DataFrame:
     """Evaluates the distributional shape of one or multiple strategies.

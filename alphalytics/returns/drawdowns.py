@@ -5,7 +5,7 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 
 
 def _series_drawdowns(returns: pd.Series) -> pd.Series:
@@ -28,6 +28,7 @@ def _series_drawdowns(returns: pd.Series) -> pd.Series:
     return out
 
 
+@_checks_dates
 def to_drawdowns(returns: Union[pd.Series, pd.DataFrame]) -> Union[pd.Series, pd.DataFrame]:
     """
     Calculates the historical drawdowns from a series of financial returns.
@@ -128,11 +129,13 @@ def _window_returns(returns: pd.Series, peak_date, end_date, inception: bool) ->
     return window.dropna()
 
 
+@_checks_dates
 def max_drawdown(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """Maximum drawdown from a series of returns."""
     return to_drawdowns(returns).min()
 
 
+@_checks_dates
 def top_drawdowns(returns: pd.Series, n: int = 5, periods_per_year: int = None) -> pd.DataFrame:
     """
     Identifies the top N worst drawdowns for a single asset, including dates, duration,
@@ -188,6 +191,7 @@ def top_drawdowns(returns: pd.Series, n: int = 5, periods_per_year: int = None) 
     return df
 
 
+@_checks_dates
 def compare_drawdowns(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series, 
     n: int = 5, periods_per_year: int = None) -> dict:
     """
@@ -341,6 +345,7 @@ def _pivot_comparison(comparison: dict, field: str, columns: pd.Index) -> pd.Dat
     return table
 
 
+@_checks_dates
 def drawdowns_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     n: int = 5) -> pd.DataFrame:
     """
@@ -368,6 +373,7 @@ def drawdowns_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Serie
     return _pivot_comparison(comparison, "Depth", columns)
 
 
+@_checks_dates
 def time_to_recovery_table(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     n: int = 5) -> pd.DataFrame:
     """
@@ -400,6 +406,7 @@ def time_to_recovery_table(returns: Union[pd.Series, pd.DataFrame], benchmark: p
     return _pivot_comparison(comparison, "Time to Recovery", columns)
 
 
+@_checks_dates
 def average_drawdown(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Calculates the average drawdown (the mean of all underwater periods).
@@ -431,6 +438,7 @@ def average_drawdown(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd
         return float(avg_drawdown) if pd.notna(avg_drawdown) else 0.0
 
 
+@_checks_dates
 def average_drawdown_duration(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Average drawdown duration in periods across all underwater episodes.
@@ -466,6 +474,7 @@ def average_drawdown_duration(returns: Union[pd.Series, pd.DataFrame]) -> Union[
     return durations.mean()
 
 
+@_checks_dates
 def ulcer_index(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Ulcer Index — root-mean-square drawdown (Peter Martin).

@@ -40,15 +40,14 @@ def _check_annualize(annualize: str, start=None) -> None:
 
 
 def _require_calendar_index(index: pd.Index) -> None:
-    """Calendar annualization reads dates, so they must be datetimes in ascending order."""
+    """Calendar annualization reads dates, so they must be datetimes.
+
+    Their order is checked on the way in, as for every function.
+    """
     if not isinstance(index, pd.DatetimeIndex):
         raise TypeError(
             "annualize='calendar' needs a DatetimeIndex. "
             "Convert it with returns.index = pd.to_datetime(returns.index)."
-        )
-    if not index.is_monotonic_increasing:
-        raise ValueError(
-            "annualize='calendar' needs dates in ascending order. Sort with returns.sort_index()."
         )
 
 

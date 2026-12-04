@@ -4,6 +4,7 @@ from typing import Union
 
 import numpy as np
 import pandas as pd
+from alphalytics.utils import _checks_dates
 
 
 
@@ -52,6 +53,7 @@ def _geometric_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Se
     return float(result.iloc[0]) if scalar_input else result
 
 
+@_checks_dates
 def up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) -> Union[float, pd.Series]:
     """
     Calculates the Up Capture Ratio using the Geometric Mean method.
@@ -70,6 +72,7 @@ def up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) ->
     return _geometric_capture(returns, benchmark, "up")
 
 
+@_checks_dates
 def down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) -> Union[float, pd.Series]:
     """
     Calculates the Down Capture Ratio using the Geometric Mean method.
@@ -88,6 +91,7 @@ def down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series) 
     return _geometric_capture(returns, benchmark, "down")
 
 
+@_checks_dates
 def capture_spread(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
     """
@@ -107,6 +111,7 @@ def capture_spread(returns: Union[pd.Series, pd.DataFrame],
     return up_capture(returns, benchmark) - down_capture(returns, benchmark)
 
 
+@_checks_dates
 def tail_capture_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series, upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
     """
@@ -181,6 +186,7 @@ def _overall_capture(up, down):
     return up / down
 
 
+@_checks_dates
 def overall_capture(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
     """
@@ -202,6 +208,7 @@ def overall_capture(returns: Union[pd.Series, pd.DataFrame],
     return _overall_capture(up_capture(returns, benchmark), down_capture(returns, benchmark))
 
 
+@_checks_dates
 def capture_table(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     """
     Calculates Up Capture, Down Capture, Overall Capture and Spread for multiple strategies.

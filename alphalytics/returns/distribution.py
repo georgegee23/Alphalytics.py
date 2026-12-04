@@ -5,8 +5,10 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 from scipy import stats
+from alphalytics.utils import _checks_dates
 
 
+@_checks_dates
 def cvar(returns: Union[pd.Series, pd.DataFrame],
     alpha: float = 0.95) -> Union[float, pd.Series]:
     """
@@ -47,6 +49,7 @@ def cvar(returns: Union[pd.Series, pd.DataFrame],
     return float(tail.mean())
 
 
+@_checks_dates
 def anderson_darling_pvalue(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Anderson-Darling test for normality — returns the p-value.
@@ -91,6 +94,7 @@ def anderson_darling_pvalue(returns: Union[pd.Series, pd.DataFrame]) -> Union[fl
     return float(np.clip(p, 0.0, 1.0))
 
 
+@_checks_dates
 def bowley_skewness(returns: Union[pd.Series, pd.DataFrame],
     q: float = 0.25) -> Union[float, pd.Series]:
     """
@@ -132,6 +136,7 @@ def bowley_skewness(returns: Union[pd.Series, pd.DataFrame],
     return float((q_hi + q_lo - 2 * median) / iqr)
 
 
+@_checks_dates
 def tail_count(returns: Union[pd.Series, pd.DataFrame],
     tail: str = "left", quantile: float = 0.05) -> Union[int, pd.Series]:
     """
@@ -176,6 +181,7 @@ def tail_count(returns: Union[pd.Series, pd.DataFrame],
     return int((r > threshold).sum())
 
 
+@_checks_dates
 def tail_index(returns: Union[pd.Series, pd.DataFrame],
     tail: str = "left", k: Optional[int] = None,
     frac: float = 0.1) -> Union[float, pd.Series]:
@@ -244,6 +250,7 @@ def tail_index(returns: Union[pd.Series, pd.DataFrame],
     return 1.0 / xi
 
 
+@_checks_dates
 def tail_dispersion_ratio(returns: Union[pd.Series, pd.DataFrame],
     upper: float = 0.9, lower: float = 0.1) -> Union[float, pd.Series]:
     """

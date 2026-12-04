@@ -12,9 +12,10 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 
 
+@_checks_dates
 def rolling_volatility(returns: Union[pd.Series, pd.DataFrame], window: int,
     periods_per_year: int = None, ddof: int = 1) -> Union[pd.Series, pd.DataFrame]:
     """
@@ -43,6 +44,7 @@ def rolling_volatility(returns: Union[pd.Series, pd.DataFrame], window: int,
     return result.dropna(how="all")
 
 
+@_checks_dates
 def rolling_annualized_return(returns: Union[pd.Series, pd.DataFrame], window: int,
     periods_per_year: Optional[int] = None) -> Union[pd.Series, pd.DataFrame]:
 
@@ -99,6 +101,7 @@ def rolling_annualized_return(returns: Union[pd.Series, pd.DataFrame], window: i
     return (1 + rolling_cumulative) ** annualization_factor - 1
 
 
+@_checks_dates
 def rolling_beta(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int = 12) -> Union[pd.Series, pd.DataFrame]:
     """
@@ -133,6 +136,7 @@ def rolling_beta(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return rolling_betas.iloc[:, 0] if is_series else rolling_betas
 
 
+@_checks_dates
 def rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, method: str = "arithmetic") -> Union[pd.Series, pd.DataFrame]:
     """Rolling annualized active return (strategy minus benchmark).
@@ -183,6 +187,7 @@ def rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd
     return result
 
 
+@_checks_dates
 def rolling_tracking_error(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None, method: str = "arithmetic") -> Union[pd.Series, pd.DataFrame]:
     """Rolling annualized tracking error (std of active returns).
@@ -227,6 +232,7 @@ def rolling_tracking_error(returns: Union[pd.Series, pd.DataFrame], benchmark: p
     return result
 
 
+@_checks_dates
 def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int, periods_per_year: int = None) -> Union[pd.Series, pd.DataFrame]:
     """Compute rolling annualized information ratio for one or more strategies.
@@ -263,6 +269,7 @@ def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark
     return rolling_ir.iloc[:, 0] if was_series else rolling_ir
 
 
+@_checks_dates
 def rolling_hit_rate(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
                             window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Hit Rate / Batting Average (proportion of periods with positive excess returns).
@@ -320,6 +327,7 @@ def _full_sum(values: Union[pd.Series, pd.DataFrame], window: int):
     return values.rolling(window, min_periods=window).sum()
 
 
+@_checks_dates
 def rolling_omega_ratio(returns: Union[pd.Series, pd.DataFrame],
     mar: Union[float, pd.Series] = 0.0, window: int = 36) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Omega Ratio over a trailing window.
@@ -395,6 +403,7 @@ def _rolling_capture(returns, benchmark, window, directions):
     return _finish(result, was_series)
 
 
+@_checks_dates
 def rolling_up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Up Capture Ratio using the Geometric Mean method.
@@ -417,6 +426,7 @@ def rolling_up_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Se
     return _rolling_capture(returns, benchmark, window, ("up",))
 
 
+@_checks_dates
 def rolling_down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Down Capture Ratio using the Geometric Mean method.
@@ -439,6 +449,7 @@ def rolling_down_capture(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.
     return _rolling_capture(returns, benchmark, window, ("down",))
 
 
+@_checks_dates
 def rolling_capture_spread(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     window: int) -> Union[pd.Series, pd.DataFrame]:
     """Rolling Capture Spread: rolling Up Capture − rolling Down Capture.

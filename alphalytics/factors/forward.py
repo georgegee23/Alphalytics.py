@@ -5,6 +5,7 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
+from alphalytics.utils import _check_dates
 from ._checks import _check_positive_int
 
 
@@ -28,6 +29,7 @@ def forward_returns(returns: Union[pd.Series, pd.DataFrame], periods: int = 1) -
     """
     if not isinstance(returns, (pd.Series, pd.DataFrame)):
         raise TypeError(f"returns must be a pd.Series or pd.DataFrame, got {type(returns).__name__}")
+    _check_dates(returns.index, "returns")
     _check_positive_int(periods, "periods")
 
     wiped = returns <= -1

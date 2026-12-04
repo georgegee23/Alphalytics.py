@@ -5,6 +5,8 @@ from numbers import Real
 import numpy as np
 import pandas as pd
 
+from alphalytics.utils import _check_dates, _date_label
+
 
 def _check_positive_int(value, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
@@ -12,8 +14,10 @@ def _check_positive_int(value, name: str) -> None:
 
 
 def _check_frame(frame, name: str) -> None:
+    """A DataFrame whose dates are unique and in ascending order."""
     if not isinstance(frame, pd.DataFrame):
         raise TypeError(f"{name} must be a pd.DataFrame, got {type(frame).__name__}")
+    _check_dates(frame.index, name)
 
 
 def _check_same_shape(frame: pd.DataFrame, like: pd.DataFrame, name: str, like_name: str) -> None:
@@ -32,6 +36,26 @@ def _check_weight_by(weight_by: pd.DataFrame, like: pd.DataFrame, like_name: str
     _check_same_shape(weight_by, like, "weight_by", like_name)
     if (weight_by < 0).any().any():
         raise ValueError("weight_by must not be negative")
+
+
+def _check_no_blank_rows(returns: pd.DataFrame) -> None:
+    """Raise on a date where no asset has a return, between dates that have them.
+
+    Such a row is almost always bad data (a holiday left in a daily table, a
+    data outage, an empty resampled period), and read as data it would look
+    like every held asset leaving the book at once. Blank rows before the
+    first or after the last date with a return are allowed: converting
+    prices to returns leaves one at the start.
+    """
+    filled = returns.notna().any(axis=1).to_numpy()
+    rows = np.flatnonzero(filled)
+    if not rows.size:
+        return
+    blank = rows[0] + np.flatnonzero(~filled[rows[0]:rows[-1] + 1])
+    if blank.size:
+        others = f" (and {blank.size - 1} other dates)" if blank.size > 1 else ""
+        raise ValueError(f"returns has no values on {_date_label(returns.index[blank[0]])}{others}, "
+                         "between dates that have them; drop or fill those rows")
 
 
 def _check_cost(cost) -> None:
@@ -55,7 +79,16 @@ def _group_frame(groups, like: pd.DataFrame) -> pd.DataFrame:
     raise TypeError(f"groups must be a pd.Series by asset or a pd.DataFrame, got {type(groups).__name__}")
 
 
-def _long(frame: pd.DataFrame) -> pd.Series:
-    """The non-missing values of ``frame``, indexed by (date, asset)."""
-    values = frame.stack()
-    return values[values.notna()]
+def _cells_by_group(values: pd.DataFrame, groups: pd.DataFrame):
+    """The cells of ``values`` that have a value and a group, as flat arrays.
+
+    Returns ``(rows, cols, x, keys)``: each cell's row and column position,
+    its value, and an integer key that the cells of the same date (row) and
+    group share, ready for ``pd.Series(x).groupby(keys)``.
+    """
+    x = values.to_numpy(dtype=float)
+    labels = groups.to_numpy()
+    rows, cols = np.nonzero(~np.isnan(x) & pd.notna(labels))
+    codes, uniques = pd.factorize(labels[rows, cols])
+    keys = rows.astype(np.int64) * max(len(uniques), 1) + codes
+    return rows, cols, x[rows, cols], keys

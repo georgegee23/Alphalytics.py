@@ -10,7 +10,7 @@ from typing import Literal, Optional, Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 from ._annualize import (
     DateLike, InsufficientHistoryError, _DAYS_PER_YEAR,
     _as_base_date, _calendar_window_start, _check_annualize, _require_calendar_index,
@@ -47,6 +47,7 @@ def _calendar_trailing_return(returns: pd.DataFrame, months: int) -> pd.Series:
     return ret.where(_covers_window(returns, start), np.nan)
 
 
+@_checks_dates
 def trailing_return(returns: pd.DataFrame, periods: int) -> pd.Series:
     """
     Calculates the cumulative trailing return over the last ``periods`` rows.
@@ -67,6 +68,7 @@ def trailing_return(returns: pd.DataFrame, periods: int) -> pd.Series:
     return ret
 
 
+@_checks_dates
 def ytd_return(returns: pd.DataFrame) -> pd.Series:
     """
     Calculates YTD return using the calendar year of the last available date.
@@ -112,6 +114,7 @@ def _ends_year(date: pd.Timestamp, periods_per_year: int) -> bool:
     return days_left <= 365.25 / periods_per_year + _EDGE_SLACK_DAYS
 
 
+@_checks_dates
 def calendar_returns(returns: Union[pd.Series, pd.DataFrame], periods_per_year: int = None,
                      ytd_label: Optional[str] = None) -> Union[pd.Series, pd.DataFrame]:
     """
@@ -167,6 +170,7 @@ def calendar_returns(returns: Union[pd.Series, pd.DataFrame], periods_per_year: 
     return out
 
 
+@_checks_dates
 def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods") -> pd.Series:
     """
@@ -221,6 +225,7 @@ def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: i
     return ann_ret
 
 
+@_checks_dates
 def annualized_return_common_inception(returns: pd.DataFrame, periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
     start: DateLike | None = None) -> pd.Series:
@@ -365,6 +370,7 @@ def _common_inception_calendar(returns: pd.DataFrame, start: DateLike | None) ->
     return si_ret
 
 
+@_checks_dates
 def annualized_return_since_inception(returns: Union[pd.Series, pd.DataFrame],
     periods_per_year: int | float | None = None,
     annualize: Literal["periods", "calendar"] = "periods",
@@ -473,6 +479,7 @@ def _since_inception_calendar(returns: Union[pd.Series, pd.DataFrame],
     return returns.apply(_one, axis=0)
 
 
+@_checks_dates
 def cumulative_growth(returns: pd.DataFrame, init_value: float = 1.0) -> pd.DataFrame:
     """Compute cumulative growth from a DataFrame of periodic returns.
 
@@ -502,6 +509,7 @@ def cumulative_growth(returns: pd.DataFrame, init_value: float = 1.0) -> pd.Data
     return growth
 
 
+@_checks_dates
 def average_gain(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Mean of the positive periodic returns -- the typical winning period.
@@ -515,6 +523,7 @@ def average_gain(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Ser
     return returns.where(returns > 0).mean()
 
 
+@_checks_dates
 def average_loss(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd.Series]:
     """
     Mean of the negative periodic returns -- the typical losing period.

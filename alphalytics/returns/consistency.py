@@ -4,9 +4,11 @@ from typing import Union
 
 import numpy as np
 import pandas as pd
+from alphalytics.utils import _checks_dates
 
 
 
+@_checks_dates
 def hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -21,6 +23,7 @@ def hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((excess > 0).mean())
 
 
+@_checks_dates
 def bull_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -43,6 +46,7 @@ def bull_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((strat[bull] - bench[bull] > 0).mean())
 
 
+@_checks_dates
 def bear_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -65,6 +69,7 @@ def bear_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     return float((strat[bear] - bench[bear] > 0).mean())
 
 
+@_checks_dates
 def skill_hit_rate(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
     """
@@ -103,6 +108,7 @@ def skill_hit_rate(returns: Union[pd.Series, pd.DataFrame],
             + bear_hit_rate(returns, benchmark) - 1)
 
 
+@_checks_dates
 def hit_rate_table(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     """
     Calculates Overall, Up Market, and Down Market Hit Rate for multiple strategies.
@@ -181,6 +187,7 @@ def hit_rate_table(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     return hitrate_df
 
 
+@_checks_dates
 def win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -203,6 +210,7 @@ def win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_win / avg_loss)
 
 
+@_checks_dates
 def bull_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 
@@ -225,6 +233,7 @@ def bull_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     return float(avg_win / avg_loss)
 
 
+@_checks_dates
 def bear_win_loss_ratio(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series) -> Union[float, pd.Series]:
 

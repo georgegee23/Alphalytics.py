@@ -5,10 +5,11 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 from .rolling import rolling_volatility
 
 
+@_checks_dates
 def annualized_volatility(returns: Union[pd.Series, pd.DataFrame], periods_per_year: int = None, ddof: int = 1):
     """
     Calculates the annualized standard deviation of returns.
@@ -25,6 +26,7 @@ def annualized_volatility(returns: Union[pd.Series, pd.DataFrame], periods_per_y
     return returns.std(ddof=ddof) * np.sqrt(periods_per_year)
 
 
+@_checks_dates
 def vol_of_vol(returns: Union[pd.Series, pd.DataFrame], window: int,
     periods_per_year: int = None, ddof: int = 1, normalized: bool = True
     ) -> Union[float, pd.Series]:
@@ -100,6 +102,7 @@ def _semi_variance(returns: Union[pd.Series, pd.DataFrame], mar: float, ddof: in
     return result.iloc[0] if isinstance(returns, pd.Series) else result
 
 
+@_checks_dates
 def downside_variance(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0, ddof: int = 0) -> Union[float, pd.Series]:
     """
     Downside variance — volatility of returns below the MAR.
@@ -121,6 +124,7 @@ def downside_variance(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     return _semi_variance(returns, mar=mar, ddof=ddof, side="down")
 
 
+@_checks_dates
 def annualized_downside_deviation(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     ddof: int = 0, periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -142,6 +146,7 @@ def annualized_downside_deviation(returns: Union[pd.Series, pd.DataFrame], mar: 
     return np.sqrt(downside_variance(returns, mar=mar, ddof=ddof) * periods_per_year)
 
 
+@_checks_dates
 def upside_variance(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0, ddof: int = 0) -> Union[float, pd.Series]:
     """
     Upside variance — volatility of returns above the MAR.
@@ -163,6 +168,7 @@ def upside_variance(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0, d
     return _semi_variance(returns, mar=mar, ddof=ddof, side="up")
 
 
+@_checks_dates
 def annualized_upside_deviation(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0,
     ddof: int = 0, periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -188,6 +194,7 @@ def annualized_upside_deviation(returns: Union[pd.Series, pd.DataFrame], mar: fl
     return np.sqrt(upside_variance(returns, mar=mar, ddof=ddof) * periods_per_year)
 
 
+@_checks_dates
 def variance_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0, ddof: int = 1) -> Union[float, pd.Series]:
     """
     Variance ratio — semi-variance divided by total variance.
@@ -226,6 +233,7 @@ def variance_ratio(returns: Union[pd.Series, pd.DataFrame], mar: float = 0.0, dd
     return float(down_var / total_var)
 
 
+@_checks_dates
 def deviation_ratio(returns: Union[pd.Series, pd.DataFrame],
     mar: float = 0.0, ddof: int = 0) -> Union[float, pd.Series]:
     """

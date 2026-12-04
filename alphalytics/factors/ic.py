@@ -13,7 +13,7 @@ import pandas as pd
 from scipy.stats import binomtest, kurtosis, skew, wilcoxon
 from scipy.stats import t as student_t
 
-from ._checks import _check_positive_int, _check_same_shape, _group_frame, _long
+from ._checks import _cells_by_group, _check_positive_int, _check_same_shape, _group_frame
 from .forward import forward_returns
 
 Alternative = Literal["two-sided", "greater", "less"]
@@ -58,18 +58,17 @@ def _within_groups(values: pd.DataFrame, groups: pd.DataFrame, method: str) -> p
     size, so every group spans the same range. Pearson: the value minus its
     group's mean. A group with one asset on a date is left out.
     """
-    flat = _long(values)
-    keys = [flat.index.get_level_values(0), _long(groups).reindex(flat.index).to_numpy()]
-    by_group = flat.groupby(keys)
-    size = by_group.transform("count")
+    rows, cols, x, keys = _cells_by_group(values, groups)
+    by_group = pd.Series(x).groupby(keys, sort=False)
+    size = by_group.transform("size").to_numpy()
     if method == "spearman":
-        result = (by_group.rank() - (size + 1) / 2) / size
+        result = (by_group.rank().to_numpy() - (size + 1) / 2) / size
     else:
-        result = flat - by_group.transform("mean")
-    result = result[size > 1]
-    if result.empty:
-        return pd.DataFrame(np.nan, index=values.index, columns=values.columns)
-    return result.unstack().reindex(index=values.index, columns=values.columns)
+        result = x - by_group.transform("mean").to_numpy()
+    keep = size > 1
+    out = np.full(values.shape, np.nan)
+    out[rows[keep], cols[keep]] = result[keep]
+    return pd.DataFrame(out, index=values.index, columns=values.columns)
 
 
 def _cross_sectional_ic(factor: pd.DataFrame, forward: pd.DataFrame, method: str, groups) -> pd.Series:
@@ -148,20 +147,29 @@ def time_series_ic(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1
     return ic
 
 
-def _newey_west_pvalue(ic: pd.Series, lags: int, alternative: str) -> float:
-    """t-test of mean IC = 0 with a Newey-West (Bartlett) long-run variance.
+def _overlap_t_pvalue(ic: pd.Series, overlap: int, alternative: str) -> float:
+    """t-test of mean IC = 0 for ICs whose forward returns span ``overlap`` periods.
 
-    With ``lags=0`` this is the ordinary one-sample t-test: the variance
+    Neighbouring ICs share up to ``overlap - 1`` periods of returns, so
+    their autocovariances run to lag ``overlap - 1`` and stop there. The
+    long-run variance adds those autocovariances in full (Hansen-Hodrick):
+    for ICs of independent periods it estimates the true variance, which
+    Newey-West's declining weights understate (by about a third at 26
+    periods). Sampling noise can make that sum zero or negative; Newey-West
+    over the same lags, which cannot be negative, is used then.
+
+    With ``overlap=1`` both are the ordinary one-sample t-test: the variance
     uses the same ``n - 1`` divisor, and the test has ``n - 1`` degrees of
     freedom.
     """
     x = ic.to_numpy(dtype=float)
     n = len(x)
     e = x - x.mean()
-    long_run = e @ e
-    for k in range(1, min(lags, n - 1) + 1):
-        long_run += 2 * (1 - k / (lags + 1)) * (e[k:] @ e[:-k])
-    long_run /= n - 1
+    lags = np.arange(1, min(overlap - 1, n - 1) + 1)
+    autocov = np.array([e[k:] @ e[:n - k] for k in lags])
+    long_run = (e @ e + 2 * autocov.sum()) / (n - 1)
+    if long_run <= 0:
+        long_run = (e @ e + 2 * (1 - lags / overlap) @ autocov) / (n - 1)
     if long_run <= 0:
         return np.nan
     t_stat = x.mean() / np.sqrt(long_run / n)
@@ -177,8 +185,8 @@ def _ic_stats(ic: pd.Series, alternative: str, overlap: int = 1) -> dict:
 
     ``overlap`` is the number of periods each IC's forward return spans.
     Consecutive ICs then share ``overlap - 1`` periods of returns, so the
-    t-test uses Newey-West with that many lags, and the rank tests use
-    every ``overlap``-th IC, which share none.
+    t-test uses autocovariances up to that lag (`_overlap_t_pvalue`), and
+    the rank tests use every ``overlap``-th IC, which share none.
     """
     n = len(ic)
     mean = ic.mean() if n else np.nan
@@ -197,7 +205,7 @@ def _ic_stats(ic: pd.Series, alternative: str, overlap: int = 1) -> dict:
                    or (alternative == "two-sided" and mean != 0))
         t_pval = wilcoxon_pval = 0.0 if rejects else 1.0
     else:
-        t_pval = _newey_west_pvalue(ic, overlap - 1, alternative)
+        t_pval = _overlap_t_pvalue(ic, overlap, alternative)
         wilcoxon_pval = (float(wilcoxon(sample, alternative=alternative, zero_method="wilcox").pvalue)
                          if len(sample) > 1 and sample.ne(0).any() else np.nan)
 
@@ -234,11 +242,13 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
 
     For ``periods > 1`` the forward returns of consecutive dates overlap by
     ``periods - 1`` rows, so neighbouring ICs are correlated and ordinary
-    tests overstate significance. The t-test then uses a Newey-West
-    variance with ``periods - 1`` lags, and the Wilcoxon and sign tests use
-    every ``periods``-th IC, starting from the first, which share no
-    returns. The descriptive columns use every IC. For ``periods=1`` all
-    three are the ordinary tests.
+    tests overstate significance. The t-test then uses a Hansen-Hodrick
+    variance, which adds the ICs' autocovariances up to lag
+    ``periods - 1`` in full (Newey-West over the same lags when that sum
+    is not positive), and the Wilcoxon and sign tests use every
+    ``periods``-th IC, starting from the first, which share no returns.
+    The descriptive columns use every IC. For ``periods=1`` all three are
+    the ordinary tests.
 
     Args:
         factor: Factor values known at each date, dates x assets.

@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 
 from ._checks import (
-    _check_frame, _check_positive_int, _check_same_shape, _check_weight_by, _group_frame, _long,
+    _cells_by_group, _check_frame, _check_no_blank_rows, _check_positive_int, _check_same_shape,
+    _check_weight_by, _group_frame,
 )
 from .forward import forward_returns
 
@@ -20,9 +21,18 @@ def to_quantiles(factor: pd.DataFrame, n_quantiles: int, axis: int = 1,
     """Bucket factor values into quantiles labelled 1 .. ``n_quantiles``.
 
     The default ranks each row across assets (a cross-section). Pass
-    ``axis=0`` to rank each asset through time instead. A slice that
-    cannot form exactly ``n_quantiles`` bins, including ties that collapse
-    bins, is returned as NaN so a label always means the same bucket.
+    ``axis=0`` to rank each asset through time instead.
+
+    Each slice of m values is cut by rank into ``n_quantiles`` buckets that
+    differ in size by at most one: the value at position p, from 0 for the
+    lowest to m - 1, gets label max(1, ceil(p * n_quantiles / (m - 1))).
+    These are the buckets of `pandas.qcut`, computed exactly (qcut's
+    interpolated edges can put a value that sits on a boundary in the
+    bucket above). Tied values take the label of their average position,
+    so a tie never splits across buckets; with many ties some buckets can
+    be empty on a date, but a label always means the same slice of the
+    ranking. A slice with fewer than ``n_quantiles`` values, or whose
+    values are all equal, is NaN.
 
     With ``groups`` (e.g. sectors), each group is bucketed on its own on
     each date, so every quantile holds a slice of every group and a
@@ -34,8 +44,8 @@ def to_quantiles(factor: pd.DataFrame, n_quantiles: int, axis: int = 1,
         axis: 1 (default) to rank each row, 0 to rank each column.
         groups: Group labels, as a Series by asset or, for labels that
             change through time, a DataFrame like ``factor``. Requires
-            ``axis=1``. An asset without a group, and every asset of a
-            group that cannot form ``n_quantiles`` bins on a date, is NaN.
+            ``axis=1``. An asset without a group is NaN, as are the assets
+            of a group that is too small or constant on a date.
 
     Returns:
         Quantile labels with the shape of ``factor``. Missing factor
@@ -55,30 +65,40 @@ def to_quantiles(factor: pd.DataFrame, n_quantiles: int, axis: int = 1,
     if groups is not None and axis != 1:
         raise ValueError("groups needs axis=1: quantiles within each group on each date")
 
-    def _bucket(x: pd.Series) -> pd.Series:
-        valid = x.dropna()
-        if len(valid) < n_quantiles:
-            return pd.Series(np.nan, index=x.index)
-        try:
-            labels = pd.qcut(valid, q=n_quantiles, labels=False, duplicates="drop")
-        except ValueError:
-            return pd.Series(np.nan, index=x.index)
-        # A collapsed bin count would reuse labels that mean different things
-        # on dates that formed the full set of quantiles.
-        if labels.nunique(dropna=True) != n_quantiles:
-            return pd.Series(np.nan, index=x.index)
-        return (labels + 1).reindex(x.index)
-
     if groups is None:
-        return factor.apply(_bucket, axis=axis)[factor.columns]
+        shape = (-1, 1) if axis == 1 else (1, -1)
+        labels = _labels_from_ranks(
+            factor.rank(axis=axis).to_numpy(dtype=float),
+            factor.count(axis=axis).to_numpy().reshape(shape),
+            (factor.max(axis=axis) > factor.min(axis=axis)).to_numpy().reshape(shape),
+            n_quantiles,
+        )
+        return pd.DataFrame(labels, index=factor.index, columns=factor.columns)
 
-    groups = _group_frame(groups, factor)
-    values = _long(factor.where(groups.notna()))
-    if values.empty:
-        return pd.DataFrame(np.nan, index=factor.index, columns=factor.columns)
-    keys = [values.index.get_level_values(0), _long(groups).reindex(values.index).to_numpy()]
-    labels = values.groupby(keys).transform(_bucket).astype(float)
-    return labels.unstack().reindex(index=factor.index, columns=factor.columns)
+    rows, cols, x, keys = _cells_by_group(factor, _group_frame(groups, factor))
+    by_group = pd.Series(x).groupby(keys, sort=False)
+    labels = np.full(factor.shape, np.nan)
+    labels[rows, cols] = _labels_from_ranks(
+        by_group.rank().to_numpy(),
+        by_group.transform("size").to_numpy(),
+        (by_group.transform("max") > by_group.transform("min")).to_numpy(),
+        n_quantiles,
+    )
+    return pd.DataFrame(labels, index=factor.index, columns=factor.columns)
+
+
+def _labels_from_ranks(rank: np.ndarray, count: np.ndarray, spread: np.ndarray, n_quantiles: int) -> np.ndarray:
+    """Quantile labels from average ranks (1 .. count) within each slice.
+
+    ``count`` and ``spread`` (the slice is not constant) broadcast against
+    ``rank``. Ranks are whole or half numbers, so (rank - 1) * n_quantiles
+    is exact and so is the quotient whenever it is a whole number: a
+    position on a boundary lands in the lower bucket, as in a right-closed
+    qcut bin.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        labels = np.maximum(np.ceil((rank - 1) * n_quantiles / (count - 1)), 1.0)
+    return np.where((count >= n_quantiles) & spread, labels, np.nan)
 
 
 def quantile_members(quantiles: pd.DataFrame, quantile) -> pd.DataFrame:
@@ -151,10 +171,12 @@ def quantile_returns(quantiles: pd.DataFrame, returns: pd.DataFrame,
         Columns "Q1", "Q2", ...; dates on which any quantile has a return.
 
     Raises:
-        ValueError: The inputs differ in index or columns, or a weight is
-            negative.
+        ValueError: The inputs differ in index or columns, their dates are
+            unsorted or repeated, a date between dates with returns has
+            none, or a weight is negative.
     """
     _check_same_shape(quantiles, returns, "quantiles", "returns")
+    _check_no_blank_rows(returns)
     if weight_by is not None:
         _check_weight_by(weight_by, returns, "returns")
         weight_by = weight_by.shift(1)

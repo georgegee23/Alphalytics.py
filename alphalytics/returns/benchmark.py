@@ -6,9 +6,10 @@ from typing import Union
 import numpy as np
 import pandas as pd
 
-from alphalytics.utils import _infer_periods_per_year
+from alphalytics.utils import _checks_dates, _infer_periods_per_year
 
 
+@_checks_dates
 def beta(returns: pd.DataFrame, benchmark: pd.Series) -> pd.Series:
     """
     Calculates beta for multiple strategies against a benchmark.
@@ -51,6 +52,7 @@ def beta(returns: pd.DataFrame, benchmark: pd.Series) -> pd.Series:
     return pd.Series(betas, index=returns.columns, dtype=float)
 
 
+@_checks_dates
 def bull_bear_beta(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     """
     Bull Market Beta (benchmark > 0) and Bear Market Beta (benchmark < 0)
@@ -95,6 +97,7 @@ def bull_bear_beta(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
     return pd.DataFrame({"Bull Beta": bull_beta, "Bear Beta": bear_beta})
 
 
+@_checks_dates
 def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_year: int = None) -> pd.DataFrame:
     """
     Calculates CAPM Beta and Annualized Alpha for multiple strategies simultaneously.
@@ -169,6 +172,7 @@ def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_y
     return capm_df
 
 
+@_checks_dates
 def treynor_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     rfr: float = 0.0, periods_per_year: int = None,
     annualize: bool = True) -> Union[float, pd.Series]:
@@ -226,6 +230,7 @@ def treynor_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return treynor.iloc[0] if is_series else treynor
 
 
+@_checks_dates
 def active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -249,6 +254,7 @@ def active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     return float(excess.mean() * periods_per_year)
 
 
+@_checks_dates
 def tracking_error(returns: Union[pd.Series, pd.DataFrame],
     benchmark: pd.Series, periods_per_year: int = None) -> Union[float, pd.Series]:
     """
@@ -271,6 +277,7 @@ def tracking_error(returns: Union[pd.Series, pd.DataFrame],
     return float(excess.std(ddof=1) * np.sqrt(periods_per_year))
 
 
+@_checks_dates
 def information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Series,
     periods_per_year: int = None) -> Union[float, pd.Series]:
     """

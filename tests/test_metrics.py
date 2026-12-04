@@ -330,7 +330,7 @@ class TestAnnReturnCommonSICalendar:
 
     def test_descending_dates_raise(self):
         rets = self._monthly_with_base_row().iloc[::-1]
-        with pytest.raises(ValueError, match="ascending"):
+        with pytest.raises(ValueError, match="out of order"):
             annualized_return_common_inception(rets, annualize="calendar")
 
     def test_non_datetime_index_raises(self):
@@ -488,3 +488,32 @@ class TestAnnualizedRollingReturn:
     def test_bad_type_raises(self):
         with pytest.raises(TypeError):
             rolling_annualized_return([0.01, 0.02], window=1, periods_per_year=12)
+
+class TestDateOrder:
+    """Every returns function refuses unsorted or repeated dates in returns and benchmark."""
+
+    def test_every_public_function_checks(self):
+        import inspect
+        import alphalytics.returns as R
+        functions = [getattr(R, name) for name in dir(R) if not name.startswith("_")]
+        functions = [f for f in functions if inspect.isfunction(f) and f.__module__.startswith("alphalytics.returns")]
+        assert len(functions) > 70
+        assert all(hasattr(f, "__wrapped__") for f in functions)
+
+    def test_unsorted_returns(self, returns_df):
+        with pytest.raises(ValueError, match="returns has dates out of order"):
+            calendar_returns(returns_df.iloc[::-1])
+        with pytest.raises(ValueError, match="out of order"):
+            average_gain(returns_df["StratA"].iloc[[1, 0, 2]])
+
+    def test_repeated_dates(self, returns_df):
+        repeated = returns_df.iloc[[0, 1, 1, 2]]
+        with pytest.raises(ValueError, match=f"more than one row for {returns_df.index[1].date()}"):
+            cumulative_growth(repeated)
+
+    def test_unsorted_benchmark(self, returns_df, benchmark_series):
+        from alphalytics.returns import hit_rate
+        with pytest.raises(ValueError, match="benchmark has dates out of order"):
+            hit_rate(returns_df, benchmark=benchmark_series.iloc[::-1])
+        # A plain array has no dates to check.
+        assert hit_rate(returns_df, benchmark_series.to_numpy()).notna().all()
