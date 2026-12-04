@@ -239,6 +239,34 @@ class TestICSummary:
         assert row["Observations"] == len(ic)
         assert row["IC > 0"] == pytest.approx((ic > 0).mean())
 
+    def test_overlap_is_counted_in_dates_across_a_gap(self, predictive):
+        factor, returns = predictive
+        periods = 3
+        factor = factor.copy()
+        factor.iloc[9:11] = np.nan           # no IC on dates 9 and 10
+        row = ic_summary(factor, returns, periods).iloc[0]
+        ic = information_coefficient(factor, returns, periods)
+        assert ic.iloc[9:11].isna().all() and ic.iloc[-periods:].isna().all() and ic.count() == len(ic) - 5
+
+        # Autocovariances of ICs exactly k dates apart; a pair with a missing side adds nothing.
+        valid = ic.notna().to_numpy()
+        x = ic[valid].to_numpy()
+        e = np.where(valid, ic.to_numpy() - x.mean(), 0.0)
+        lr = e @ e + 2 * sum(e[k:] @ e[:-k] for k in (1, 2))
+        lr /= len(x) - 1
+        t_hh = x.mean() / np.sqrt(lr / len(x))
+        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_hh), len(x) - 1))
+        # Counting ICs instead of dates would pair dates 8 and 11 as one apart.
+        assert row["T P-Value"] != pytest.approx(_overlap_t_pvalue(ic.dropna(), periods, "two-sided"), abs=0)
+
+        # Rank tests: ICs at least 3 dates apart, in order from the first. After
+        # date 6 the next IC is on date 11, not on date 12 (every third IC).
+        sample = ic.iloc[[0, 3, 6, *range(11, len(ic) - periods, periods)]]
+        assert sample.notna().all()
+        assert row["Wilcoxon P-Value"] == pytest.approx(wilcoxon(sample).pvalue)
+        assert row["Sign P-Value"] == pytest.approx(binomtest(int((sample > 0).sum()), len(sample)).pvalue)
+        assert row["Observations"] == len(x)
+
     def test_hansen_hodrick_falls_back_to_newey_west(self):
         # ICs that swing sign every period: the autocovariances in full sum
         # to a negative variance, the Bartlett-weighted ones do not.

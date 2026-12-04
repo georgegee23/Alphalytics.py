@@ -150,29 +150,36 @@ def time_series_ic(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1
 def _overlap_t_pvalue(ic: pd.Series, overlap: int, alternative: str) -> float:
     """t-test of mean IC = 0 for ICs whose forward returns span ``overlap`` periods.
 
-    Neighbouring ICs share up to ``overlap - 1`` periods of returns, so
-    their autocovariances run to lag ``overlap - 1`` and stop there. The
-    long-run variance adds those autocovariances in full (Hansen-Hodrick):
-    for ICs of independent periods it estimates the true variance, which
-    Newey-West's declining weights understate (by about a third at 26
-    periods). Sampling noise can make that sum zero or negative; Newey-West
-    over the same lags, which cannot be negative, is used then.
+    ``ic`` has one entry per date, NaN where there is no IC. ICs up to
+    ``overlap - 1`` dates apart share periods of returns, so their
+    autocovariances run to lag ``overlap - 1`` and stop there. Lags count
+    dates, not ICs: a date without an IC is a gap, so it does not make two
+    ICs look closer than they are; a pair with a missing side adds nothing.
 
-    With ``overlap=1`` both are the ordinary one-sample t-test: the variance
-    uses the same ``n - 1`` divisor, and the test has ``n - 1`` degrees of
-    freedom.
+    The long-run variance adds those autocovariances in full
+    (Hansen-Hodrick): for ICs of independent periods it estimates the true
+    variance, which Newey-West's declining weights understate (by about a
+    third at 26 periods). Sampling noise can make that sum zero or
+    negative; Newey-West over the same lags, which cannot be negative, is
+    used then.
+
+    With ``overlap=1`` both are the ordinary one-sample t-test on the ICs
+    there are: the variance uses the ``n - 1`` divisor, and the test has
+    ``n - 1`` degrees of freedom.
     """
     x = ic.to_numpy(dtype=float)
-    n = len(x)
-    e = x - x.mean()
-    lags = np.arange(1, min(overlap - 1, n - 1) + 1)
-    autocov = np.array([e[k:] @ e[:n - k] for k in lags])
+    valid = ~np.isnan(x)
+    n = int(valid.sum())
+    dates = len(x)
+    e = np.where(valid, x - x[valid].mean(), 0.0)
+    lags = np.arange(1, min(overlap - 1, dates - 1) + 1)
+    autocov = np.array([e[k:] @ e[:dates - k] for k in lags])
     long_run = (e @ e + 2 * autocov.sum()) / (n - 1)
     if long_run <= 0:
         long_run = (e @ e + 2 * (1 - lags / overlap) @ autocov) / (n - 1)
     if long_run <= 0:
         return np.nan
-    t_stat = x.mean() / np.sqrt(long_run / n)
+    t_stat = x[valid].mean() / np.sqrt(long_run / n)
     if alternative == "greater":
         return float(student_t.sf(t_stat, n - 1))
     if alternative == "less":
@@ -180,19 +187,34 @@ def _overlap_t_pvalue(ic: pd.Series, overlap: int, alternative: str) -> float:
     return float(2 * student_t.sf(abs(t_stat), n - 1))
 
 
-def _ic_stats(ic: pd.Series, alternative: str, overlap: int = 1) -> dict:
+def _spaced(positions: np.ndarray, gap: int) -> np.ndarray:
+    """Which of the increasing ``positions`` to keep so that each is at least ``gap`` after the last kept."""
+    keep, last = [], -np.inf
+    for i, position in enumerate(positions):
+        if position - last >= gap:
+            keep.append(i)
+            last = position
+    return np.array(keep, dtype=int)
+
+
+def _ic_stats(ic_by_date: pd.Series, alternative: str, overlap: int = 1) -> dict:
     """Summary statistics and significance tests for one series of ICs.
 
-    ``overlap`` is the number of periods each IC's forward return spans.
-    Consecutive ICs then share ``overlap - 1`` periods of returns, so the
-    t-test uses autocovariances up to that lag (`_overlap_t_pvalue`), and
-    the rank tests use every ``overlap``-th IC, which share none.
+    ``ic_by_date`` has one entry per date, NaN where there is no IC, so
+    that distances between ICs are counted in dates. ``overlap`` is the
+    number of periods each IC's forward return spans: ICs fewer than
+    ``overlap`` dates apart share returns, so the t-test uses
+    autocovariances up to lag ``overlap - 1`` (`_overlap_t_pvalue`), and
+    the rank tests use ICs at least ``overlap`` dates apart, taken in order
+    from the first, which share none.
     """
+    valid = ic_by_date.notna().to_numpy()
+    ic = ic_by_date[valid]
     n = len(ic)
     mean = ic.mean() if n else np.nan
     std = ic.std() if n > 1 else np.nan
     spread = n > 1 and not np.isclose(std, 0, atol=1e-12)
-    sample = ic.iloc[::overlap]
+    sample = ic.iloc[_spaced(np.flatnonzero(valid), overlap)]
     positive = int((sample > 0).sum())
 
     if n < 2:
@@ -205,7 +227,7 @@ def _ic_stats(ic: pd.Series, alternative: str, overlap: int = 1) -> dict:
                    or (alternative == "two-sided" and mean != 0))
         t_pval = wilcoxon_pval = 0.0 if rejects else 1.0
     else:
-        t_pval = _overlap_t_pvalue(ic, overlap, alternative)
+        t_pval = _overlap_t_pvalue(ic_by_date, overlap, alternative)
         wilcoxon_pval = (float(wilcoxon(sample, alternative=alternative, zero_method="wilcox").pvalue)
                          if len(sample) > 1 and sample.ne(0).any() else np.nan)
 
@@ -245,10 +267,11 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
     tests overstate significance. The t-test then uses a Hansen-Hodrick
     variance, which adds the ICs' autocovariances up to lag
     ``periods - 1`` in full (Newey-West over the same lags when that sum
-    is not positive), and the Wilcoxon and sign tests use every
-    ``periods``-th IC, starting from the first, which share no returns.
-    The descriptive columns use every IC. For ``periods=1`` all three are
-    the ordinary tests.
+    is not positive), and the Wilcoxon and sign tests use ICs at least
+    ``periods`` dates apart, taken in order from the first, which share no
+    returns. Distances count dates, so a date without an IC leaves a gap
+    rather than bringing its neighbours closer. The descriptive columns
+    use every IC. For ``periods=1`` all three are the ordinary tests.
 
     Args:
         factor: Factor values known at each date, dates x assets.
@@ -268,8 +291,8 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
         ValueError: No date has an IC.
     """
     _check_alternative(alternative)
-    ic = information_coefficient(factor, returns, periods, method, groups).dropna()
-    if ic.empty:
+    ic = information_coefficient(factor, returns, periods, method, groups)
+    if not ic.notna().any():
         raise ValueError("No date has an IC: each needs two assets with a factor and a forward return")
     return pd.DataFrame([_ic_stats(ic, alternative, overlap=periods)], index=pd.Index([periods], name="Periods"))
 
@@ -319,12 +342,12 @@ def ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
     def _row(periods: int) -> dict:
         if cumulative:
             ic = information_coefficient(factor, returns, periods, method, groups)
-            return _ic_stats(ic.dropna(), alternative, overlap=periods)
+            return _ic_stats(ic, alternative, overlap=periods)
         # The factor at t, moved to t+k-1, meets the one-period return at
         # t+k; its groups move with it.
         lagged = None if groups is None else groups.shift(periods - 1)
         ic = information_coefficient(factor.shift(periods - 1), returns, 1, method, lagged)
-        return _ic_stats(ic.dropna(), alternative)
+        return _ic_stats(ic, alternative)
 
     rows = {periods: _row(periods) for periods in range(1, max_periods + 1, step)}
     table = pd.DataFrame.from_dict(rows, orient="index")
