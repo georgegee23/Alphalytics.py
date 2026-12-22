@@ -13,7 +13,7 @@ from alphalytics.factors import (
     to_quantiles, quantile_members, quantile_returns,
     quantile_forward_returns, quantile_forward_table,
     factor_autocorrelation, factor_autocorrelation_decay, factor_rank_autocorrelation,
-    quantile_turnover,
+    quantile_turnover, quantile_weights, portfolio_returns, long_short_returns,
 )
 from alphalytics.factors.ic import _ic_stats
 
@@ -85,6 +85,74 @@ class TestDateOrder:
             quantile_returns(quantiles, bad_returns)
         with pytest.raises(ValueError, match="quantiles has dates out of order"):
             quantile_turnover(quantiles, 1)
+
+
+class TestInfiniteValues:
+    """An infinite value raises everywhere, instead of ranking as the best or worst asset."""
+
+    CALLS = {
+        "factor": [
+            lambda d: information_coefficient(d["factor"], d["returns"]),
+            lambda d: time_series_ic(d["factor"], d["returns"]),
+            lambda d: ic_summary(d["factor"], d["returns"]),
+            lambda d: ic_decay(d["factor"], d["returns"], 2),
+            lambda d: to_quantiles(d["factor"], 3),
+            lambda d: to_quantiles(d["factor"], 3, axis=0),
+            lambda d: factor_autocorrelation(d["factor"]),
+            lambda d: factor_autocorrelation_decay(d["factor"], 2),
+            lambda d: factor_rank_autocorrelation(d["factor"]),
+        ],
+        "returns": [
+            lambda d: forward_returns(d["returns"]),
+            lambda d: forward_returns(d["returns"], 3),
+            lambda d: information_coefficient(d["factor"], d["returns"]),
+            lambda d: quantile_returns(d["quantiles"], d["returns"]),
+            lambda d: quantile_forward_returns(d["quantiles"], d["returns"]),
+            lambda d: quantile_forward_table(d["quantiles"], d["returns"]),
+            lambda d: portfolio_returns(d["weights"], d["returns"]),
+            lambda d: long_short_returns(d["quantiles"], d["returns"]),
+        ],
+        "weight_by": [
+            lambda d: quantile_returns(d["quantiles"], d["returns"], d["weight_by"]),
+            lambda d: quantile_weights(d["quantiles"], 1, d["weight_by"]),
+            lambda d: long_short_returns(d["quantiles"], d["returns"], weight_by=d["weight_by"]),
+        ],
+        "weights": [lambda d: portfolio_returns(d["weights"], d["returns"])],
+        "quantiles": [
+            lambda d: quantile_members(d["quantiles"], 1),
+            lambda d: quantile_turnover(d["quantiles"]),
+        ],
+    }
+
+    @pytest.mark.parametrize("bad", [np.inf, -np.inf])
+    @pytest.mark.parametrize("name, call", [(name, call) for name, calls in CALLS.items() for call in calls])
+    def test_every_function_raises(self, factor_df, asset_returns, name, call, bad):
+        quantiles = to_quantiles(factor_df, 3)
+        data = {"factor": factor_df, "returns": asset_returns, "quantiles": quantiles,
+                "weights": quantile_weights(quantiles, 1), "weight_by": asset_returns.abs() + 0.01}
+        call(data)   # fine as it is
+        data[name] = data[name].copy()
+        data[name].iloc[4, 2] = bad
+        with pytest.raises(ValueError, match=f"^{name} has an infinite value on {factor_df.index[4].date()} "
+                                             f"for {factor_df.columns[2]}, usually"):
+            call(data)
+
+    def test_division_by_zero_is_caught_but_missing_is_not(self, factor_df):
+        price, earnings = factor_df.abs() + 1, factor_df.copy()
+        earnings.iloc[3, :2] = 0.0
+        with pytest.raises(ValueError, match=r"for Asset0 \(and 1 more\)"):
+            to_quantiles(price / earnings, 3)
+        # Set to NaN, as the message says, the two cells are simply not labelled.
+        labels = to_quantiles((price / earnings).replace([np.inf, -np.inf], np.nan), 3)
+        assert labels.iloc[3].isna().sum() == 2 and labels.drop(labels.index[3]).notna().all(axis=None)
+
+    def test_series_and_text_groups(self, factor_df, asset_returns):
+        returns = asset_returns.iloc[:, 0].copy()
+        returns.iloc[2] = np.inf
+        with pytest.raises(ValueError, match=f"^returns has an infinite value on {returns.index[2].date()}, usually"):
+            forward_returns(returns)
+        groups = pd.DataFrame("tech", index=factor_df.index, columns=factor_df.columns)
+        assert information_coefficient(factor_df, asset_returns, groups=groups).notna().any()
 
 
 class TestInformationCoefficient:

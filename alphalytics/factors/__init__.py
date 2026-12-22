@@ -2,7 +2,8 @@
 
 The factor at date t is scored against the returns after t. Pass factor
 values and per-period returns on the same dates, unshifted: each function
-builds the forward return it needs.
+builds the forward return it needs. NaN means missing and is left out; an
+infinite value raises a ValueError.
 
 - forward:   forward_returns, the compounded return over the next rows
 - ic:        information coefficient, its summary statistics and decay

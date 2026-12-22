@@ -13,6 +13,7 @@ from alphalytics.returns.drawdowns import max_drawdown, to_drawdowns
 from alphalytics.returns.performance import annualized_return_since_inception
 from alphalytics.returns.ratios import calmar_ratio, sharpe_ratio, sortino_ratio, tail_ratio
 from alphalytics.returns.volatility import annualized_volatility
+from alphalytics.factors._checks import _check_finite
 from alphalytics.factors.ic import information_coefficient, ic_summary, ic_decay
 from alphalytics.factors.quantiles import quantile_forward_table
 from alphalytics.factors.turnover import quantile_turnover
@@ -22,6 +23,7 @@ from alphalytics.factors.turnover import quantile_turnover
 
 def plot_factor_data(factor: pd.DataFrame):
     """Cross-sectional mean of the factor through time, and its histogram."""
+    _check_finite(factor, "factor")
     fig, ax = plt.subplots(2, 1, figsize=(10, 6))
     factor.mean(axis=1).plot(title="Mean Factor Value & Distribution", ax=ax[0], xlabel="", color="black")
     factor.mean(axis=1).hist(ax=ax[1], bins=30, color="skyblue")

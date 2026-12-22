@@ -86,7 +86,7 @@ def portfolio_returns(weights: pd.DataFrame, returns: pd.DataFrame, holding: int
     Raises:
         ValueError: Mismatched inputs, unsorted or repeated dates, a date
             with no returns between dates that have them, a negative
-            weight, a bad ``holding`` or ``cost``.
+            weight, an infinite value, a bad ``holding`` or ``cost``.
     """
     _check_same_shape(weights, returns, "weights", "returns")
     _check_positive_int(holding, "holding")
@@ -193,8 +193,9 @@ def long_short_returns(quantiles: pd.DataFrame, returns: pd.DataFrame, long=None
 
     Raises:
         ValueError: Mismatched inputs, unsorted or repeated dates, a date
-            with no returns between dates that have them, no labels, the
-            same label on both sides, or a label that no asset ever has.
+            with no returns between dates that have them, an infinite
+            value, no labels, the same label on both sides, or a label
+            that no asset ever has.
     """
     _check_same_shape(quantiles, returns, "quantiles", "returns")
     _check_positive_int(holding, "holding")

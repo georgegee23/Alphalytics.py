@@ -54,7 +54,7 @@ def to_quantiles(factor: pd.DataFrame, n_quantiles: int, axis: int = 1,
     Raises:
         TypeError: ``factor`` or ``groups`` has the wrong type.
         ValueError: A bad ``n_quantiles`` or ``axis``, ``groups`` with
-            ``axis=0``, or no numeric column.
+            ``axis=0``, no numeric column, or an infinite value.
     """
     _check_frame(factor, "factor")
     _check_positive_int(n_quantiles, "n_quantiles")
@@ -173,7 +173,7 @@ def quantile_returns(quantiles: pd.DataFrame, returns: pd.DataFrame,
     Raises:
         ValueError: The inputs differ in index or columns, their dates are
             unsorted or repeated, a date between dates with returns has
-            none, or a weight is negative.
+            none, a weight is negative, or a value is infinite.
     """
     _check_same_shape(quantiles, returns, "quantiles", "returns")
     _check_no_blank_rows(returns)

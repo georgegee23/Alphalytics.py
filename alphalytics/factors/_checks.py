@@ -13,11 +13,32 @@ def _check_positive_int(value, name: str) -> None:
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
 
+def _check_finite(data: pd.Series | pd.DataFrame, name: str) -> None:
+    """Raise on an infinite value, naming the first one.
+
+    It almost always comes from a division by zero upstream. Unlike NaN it
+    is not skipped: it would rank as the best or worst asset of its date
+    and turn sums and averages infinite. Text columns (group labels) are
+    left alone.
+    """
+    frame = data.to_frame() if isinstance(data, pd.Series) else data
+    frame = frame.select_dtypes(include="number")
+    infinite = np.isinf(frame.to_numpy(dtype=float, na_value=np.nan))
+    if not infinite.any():
+        return
+    rows, cols = np.nonzero(infinite)
+    asset = f" for {frame.columns[cols[0]]}" if isinstance(data, pd.DataFrame) else ""
+    others = f" (and {rows.size - 1} more)" if rows.size > 1 else ""
+    raise ValueError(f"{name} has an infinite value on {_date_label(frame.index[rows[0]])}{asset}{others}, "
+                     "usually from a division by zero; fix it, or set it to NaN to treat it as missing")
+
+
 def _check_frame(frame, name: str) -> None:
-    """A DataFrame whose dates are unique and in ascending order."""
+    """A DataFrame without infinite values whose dates are unique and in ascending order."""
     if not isinstance(frame, pd.DataFrame):
         raise TypeError(f"{name} must be a pd.DataFrame, got {type(frame).__name__}")
     _check_dates(frame.index, name)
+    _check_finite(frame, name)
 
 
 def _check_same_shape(frame: pd.DataFrame, like: pd.DataFrame, name: str, like_name: str) -> None:

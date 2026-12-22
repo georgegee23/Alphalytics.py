@@ -20,6 +20,7 @@ from alphalytics.returns.ratios import sharpe_ratio, sortino_ratio
 from alphalytics.returns import annualized_volatility, annualized_return_since_inception
 from alphalytics.factors import ic_decay, information_coefficient, quantile_returns, to_quantiles
 from alphalytics.plotting.factors import (
+    plot_factor_data,
     plot_ic_decay, plot_ic_qq, plot_ic_summary, plot_quantile_forward_returns,
     plot_quantile_risk_metrics, plot_quantile_turnover,
 )
@@ -243,6 +244,16 @@ class TestRiskReturnSlope:
 
 
 class TestFactorPlots:
+    def test_factor_data_rejects_infinite_values(self, factor_df):
+        fig, axes = plot_factor_data(factor_df)
+        plt.close(fig)
+        bad = factor_df.copy()
+        bad.iloc[4, 2] = np.inf
+        open_figures = plt.get_fignums()
+        with pytest.raises(ValueError, match="factor has an infinite value"):
+            plot_factor_data(bad)
+        assert plt.get_fignums() == open_figures
+
     @pytest.fixture
     def factor_data(self):
         idx = pd.date_range("2018-01-05", periods=120, freq="W-FRI")
