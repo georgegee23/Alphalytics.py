@@ -76,6 +76,18 @@ class TestComputeCAPM:
             capm_table(empty_df)
 
 
+class TestCapmRiskFreeRate:
+    def test_a_fund_half_in_cash_has_no_alpha(self, benchmark_series):
+        cash = 0.004
+        fund = pd.DataFrame({"Half": 0.5 * benchmark_series + 0.5 * cash})
+        row = capm_table(fund, benchmark_series, periods_per_year=12, rfr=cash).loc["Half"]
+        assert row["Beta"] == pytest.approx(0.5)
+        assert row["Periodic Alpha"] == pytest.approx(0, abs=1e-12)
+        assert row["Annualized Alpha"] == pytest.approx(0, abs=1e-12)
+        # Without the risk-free rate, half of the cash return counts as skill.
+        assert capm_table(fund, benchmark_series, 12).loc["Half", "Annualized Alpha"] == pytest.approx(0.5 * cash * 12)
+
+
 class TestRollingBeta:
     def test_basic(self, returns_df, benchmark_series):
         result = rolling_beta(returns_df, benchmark_series, window=12)

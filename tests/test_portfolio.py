@@ -198,6 +198,20 @@ class TestLongShortReturns:
         assert spread.loc[idx[4], "Short Turnover"] == 0.0
         assert spread.loc[idx[3], "Short Turnover"] == 0.5
 
+    def test_legs_rebalance_on_the_same_dates(self):
+        idx = pd.date_range("2020-01-31", periods=8, freq="ME")
+        # The short leg is formed at t0, but nothing is labelled 2 before t1.
+        quantiles = frame([[1, 1, np.nan, np.nan]] + [[1, 1, 2, 2]] * 7, idx, "ABCD")
+        returns = frame([[0.10, -0.10, 0.20, -0.20]] * 8, idx, "ABCD")
+        spread = long_short_returns(quantiles, returns, holding=3, cost=0.01)
+        # The spread starts at t2 and both legs trade at t1, t4 and t7 (shown a row later).
+        assert spread.index.equals(idx[2:])
+        for leg in ("Long Turnover", "Short Turnover"):
+            assert spread.index[spread[leg] > 0].drop(idx[2], errors="ignore").tolist() == [idx[5]]
+        # A leg alone keeps its own clock, from its own first date.
+        alone = portfolio_returns(quantile_weights(quantiles, 1), returns, holding=3)
+        assert alone.index[alone["Turnover"] > 0].tolist() == [idx[4], idx[7]]
+
     def test_internal_blank_row_raises(self, factor_df, asset_returns):
         quantiles = to_quantiles(factor_df, 3)
         asset_returns.iloc[5] = np.nan
@@ -212,6 +226,10 @@ class TestLongShortReturns:
             long_short_returns(quantiles, asset_returns, long=7)
         with pytest.raises(ValueError):
             long_short_returns(quantiles * np.nan, asset_returns)
+        with pytest.raises(ValueError):
+            long_short_returns(quantiles, asset_returns, holding=0)
+        with pytest.raises(ValueError):
+            long_short_returns(quantiles, asset_returns, cost=-0.01)
 
 
 class TestDateOrder:

@@ -91,21 +91,42 @@ def portfolio_returns(weights: pd.DataFrame, returns: pd.DataFrame, holding: int
     _check_same_shape(weights, returns, "weights", "returns")
     _check_positive_int(holding, "holding")
     _check_cost(cost)
-    target = weights.fillna(0.0).to_numpy(dtype=float)
-    if (target < 0).any():
+    if (weights < 0).any(axis=None):
         raise ValueError("weights must not be negative: the book is long-only (see long_short_returns)")
     _check_no_blank_rows(returns)
+    return _run_book(weights, returns, holding, cost, clock=_formation_row(weights, returns))
+
+
+def _rows_with_returns(returns: pd.DataFrame) -> np.ndarray:
+    """Positions of the rows on which any asset has a return."""
+    return np.flatnonzero(returns.notna().any(axis=1))
+
+
+def _formation_row(weights: pd.DataFrame, returns: pd.DataFrame) -> int:
+    """Position of the first date with a target whose next period has returns; the row count if there is none."""
+    n, rows = len(weights), _rows_with_returns(returns)
+    first = rows[0] if len(rows) else n
+    formed = np.flatnonzero((weights.sum(axis=1).to_numpy() > 0) & (np.arange(n) >= first - 1))
+    return int(formed[0]) if len(formed) else n
+
+
+def _run_book(weights: pd.DataFrame, returns: pd.DataFrame, holding: int, cost: float, clock: int) -> pd.DataFrame:
+    """`portfolio_returns` on checked inputs, rebalanced every ``holding`` rows counted from row ``clock``.
+
+    The book is formed on its own first possible date whatever the clock
+    says, so two books can be formed on different dates and still
+    rebalance together.
+    """
+    target = weights.fillna(0.0).to_numpy(dtype=float)
     period_returns = returns.to_numpy(dtype=float)
     totals = target.sum(axis=1)
 
     n = len(target)
     gross = np.full(n, np.nan)
     turnover = np.full(n, np.nan)
-    with_returns = np.flatnonzero(~np.isnan(period_returns).all(axis=1))
-    first, last = (with_returns[0], with_returns[-1]) if len(with_returns) else (n, -1)
-    # Form the book on the first date with a target whose next period has returns.
-    formed = np.flatnonzero((totals > 0) & (np.arange(n) >= first - 1))
-    start = formed[0] if len(formed) else n
+    rows = _rows_with_returns(returns)
+    last = rows[-1] if len(rows) else -1
+    start = _formation_row(weights, returns)
     cash = np.zeros(target.shape[1])
     held = None        # weights after the last trade, drifted to the latest close; zeros = cash
     traded = np.nan    # one-sided turnover of the trade that formed `held`
@@ -124,7 +145,7 @@ def portfolio_returns(weights: pd.DataFrame, returns: pd.DataFrame, holding: int
                 gross[t] = 0.0
                 held = cash
             traded = 0.0
-        if (t - start) % holding == 0 and totals[t] > 0:
+        if (t == start or (t - clock) % holding == 0) and totals[t] > 0:
             new = target[t] / totals[t]
             traded = np.abs(new - held).sum() / 2 if held is not None else np.nan
             held = new
@@ -147,6 +168,9 @@ def long_short_returns(quantiles: pd.DataFrame, returns: pd.DataFrame, long=None
     columns, except on a date when every member of a leg lacks a return:
     that leg holds cash (0%) there, where `quantile_returns` has NaN.
 
+    Both legs rebalance on the same dates, every ``holding`` rows from the
+    date the later leg is first formed, which is where the spread begins.
+
     Args:
         quantiles: Quantile labels known at each date, dates x assets.
         returns: Periodic returns with the same index and columns.
@@ -154,7 +178,8 @@ def long_short_returns(quantiles: pd.DataFrame, returns: pd.DataFrame, long=None
         short: Label to sell. ``None`` (default) is the lowest label.
         weight_by: Values to weight each leg's members by; see
             `quantile_weights`.
-        holding: Rows between rebalances; see `portfolio_returns`.
+        holding: Rows between rebalances of both legs; see
+            `portfolio_returns`.
         cost: One-way trading cost as a fraction of the value traded.
 
     Returns:
@@ -172,6 +197,9 @@ def long_short_returns(quantiles: pd.DataFrame, returns: pd.DataFrame, long=None
             same label on both sides, or a label that no asset ever has.
     """
     _check_same_shape(quantiles, returns, "quantiles", "returns")
+    _check_positive_int(holding, "holding")
+    _check_cost(cost)
+    _check_no_blank_rows(returns)
     labels = _labels(quantiles)
     if not labels:
         raise ValueError("quantiles has no labels")
@@ -183,8 +211,9 @@ def long_short_returns(quantiles: pd.DataFrame, returns: pd.DataFrame, long=None
         if side not in labels:
             raise ValueError(f"no asset is ever labelled {side!r}")
 
-    legs = [portfolio_returns(quantile_weights(quantiles, side, weight_by), returns, holding, cost)
-            for side in (long, short)]
+    books = [quantile_weights(quantiles, side, weight_by) for side in (long, short)]
+    clock = max(_formation_row(weights, returns) for weights in books)
+    legs = [_run_book(weights, returns, holding, cost, clock) for weights in books]
     dates = legs[0].index.intersection(legs[1].index)
     long_leg, short_leg = (leg.loc[dates] for leg in legs)
     result = pd.DataFrame({

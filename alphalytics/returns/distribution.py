@@ -1,5 +1,6 @@
 """The shape of the return distribution: tail risk, skew, and normality."""
 
+import warnings
 from typing import Optional, Union
 
 import numpy as np
@@ -31,7 +32,7 @@ def cvar(returns: Union[pd.Series, pd.DataFrame],
 
     Returns:
         A float (Series input) or pd.Series (DataFrame input).
-        NaN where the series is empty or the tail contains no observations.
+        NaN where the series is empty.
     """
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in (0, 1), got {alpha}")
@@ -42,11 +43,12 @@ def cvar(returns: Union[pd.Series, pd.DataFrame],
     r = returns.dropna()
     if r.empty: return np.nan
 
-    threshold = r.quantile(1 - alpha)
-    tail = r[r <= threshold]
-
-    if tail.empty: return np.nan
-    return float(tail.mean())
+    # The largest observation at or below the quantile. 1 - 0.9 is a hair
+    # under 0.1, so a quantile that lands on an observation must be allowed
+    # for rounding or that observation is lost.
+    position = int((len(r) - 1) * (1 - alpha) + 1e-9)
+    threshold = np.sort(r.to_numpy())[position]
+    return float(r[r <= threshold].mean())
 
 
 @_checks_dates
@@ -79,10 +81,16 @@ def anderson_darling_pvalue(returns: Union[pd.Series, pd.DataFrame]) -> Union[fl
     n = len(r)
     if n < 8: return np.nan
 
-    a2 = stats.anderson(r.values, dist="norm").statistic
+    with warnings.catch_warnings():
+        # SciPy is changing how anderson reports p-values; only the statistic is used here.
+        warnings.simplefilter("ignore", FutureWarning)
+        a2 = stats.anderson(r.values, dist="norm").statistic
     a2_mod = a2 * (1 + 0.75 / n + 2.25 / n ** 2)
 
     if a2_mod >= 0.6:
+        # The quadratic turns back up at its vertex (about 153, where p is
+        # already 1e-190), so a larger statistic keeps the value there.
+        a2_mod = min(a2_mod, 5.709 / (2 * 0.0186))
         p = np.exp(1.2937 - 5.709 * a2_mod + 0.0186 * a2_mod ** 2)
     elif a2_mod >= 0.34:
         p = np.exp(0.9177 - 4.279 * a2_mod - 1.38 * a2_mod ** 2)

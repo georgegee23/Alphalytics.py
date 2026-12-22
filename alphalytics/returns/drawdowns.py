@@ -416,6 +416,7 @@ def average_drawdown(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd
         
     Returns:
         A float (if input is a Series) or a pandas Series (if input is a DataFrame).
+        Returns 0.0 if the asset was never underwater, NaN if it has no returns.
     """
     if not isinstance(returns, (pd.Series, pd.DataFrame)):
         raise TypeError("Input must be a pandas Series or DataFrame.")
@@ -431,11 +432,13 @@ def average_drawdown(returns: Union[pd.Series, pd.DataFrame]) -> Union[float, pd
     # 3. Calculate the mean of the underwater periods
     avg_drawdown = underwater_only.mean()
     
-    # 4. Handle the edge case where an asset never went underwater
+    # 4. An asset that never went underwater averages 0; one without returns has no average
+    has_returns = drawdowns.notna().any()
     if isinstance(avg_drawdown, pd.Series):
-        return avg_drawdown.fillna(0.0)
-    else:
-        return float(avg_drawdown) if pd.notna(avg_drawdown) else 0.0
+        return avg_drawdown.fillna(0.0).where(has_returns)
+    if not has_returns:
+        return np.nan
+    return float(avg_drawdown) if pd.notna(avg_drawdown) else 0.0
 
 
 @_checks_dates
@@ -451,7 +454,7 @@ def average_drawdown_duration(returns: Union[pd.Series, pd.DataFrame]) -> Union[
 
     Returns:
         A float (if input is a Series) or a pandas Series (if input is a DataFrame).
-        Returns 0.0 if the asset was never underwater.
+        Returns 0.0 if the asset was never underwater, NaN if it has no returns.
     """
     if not isinstance(returns, (pd.Series, pd.DataFrame)):
         raise TypeError("Input must be a pandas Series or DataFrame.")
@@ -462,6 +465,8 @@ def average_drawdown_duration(returns: Union[pd.Series, pd.DataFrame]) -> Union[
         )
 
     dd = to_drawdowns(returns)
+    if dd.isna().all():
+        return np.nan
     is_zero = dd == 0
     period_id = is_zero.cumsum()
     underwater = dd[dd < 0]

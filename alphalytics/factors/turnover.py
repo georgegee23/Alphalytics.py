@@ -4,10 +4,10 @@ Lags are applied on the original index, so a missing date stays a gap
 instead of closing up.
 """
 
-import numpy as np
 import pandas as pd
 
 from ._checks import _check_frame, _check_positive_int
+from .ic import _pearson_by_row
 from .quantiles import _labels
 
 
@@ -25,12 +25,8 @@ def factor_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series:
     _check_frame(factor, "factor")
     _check_positive_int(lag, "lag")
     # Pearson correlation of each column with itself lag rows earlier, over
-    # the dates where both are present (as Series.autocorr). A factor that
-    # does not vary has no autocorrelation: NaN, without NumPy's
-    # divide-by-zero warning for every such asset and lag.
-    with np.errstate(divide="ignore", invalid="ignore"):
-        result = factor.corrwith(factor.shift(lag), axis=0).astype(float)
-    result = result.replace([np.inf, -np.inf], np.nan)
+    # the dates where both are present (as Series.autocorr).
+    result = _pearson_by_row(factor.T, factor.shift(lag).T)
     return result.where(factor.count() > lag + 1)
 
 
@@ -75,7 +71,7 @@ def factor_rank_autocorrelation(factor: pd.DataFrame, lag: int = 1) -> pd.Series
 
 def _single_quantile_turnover(quantiles: pd.DataFrame, quantile) -> pd.Series:
     """`quantile_turnover` for one label, on the dates with any label."""
-    quantiles = quantiles.dropna(how="all")
+    labelled = quantiles.notna().any(axis=1)
     # NaN membership is not a holding.
     held = quantiles == quantile
     held_prev = held.shift(1, fill_value=False)
@@ -84,8 +80,8 @@ def _single_quantile_turnover(quantiles: pd.DataFrame, quantile) -> pd.Series:
     entered = (held & ~held_prev).sum(axis=1).astype(float)
     # An empty quantile has no share of names to replace: undefined, not 0.
     turnover = entered / size.where(size > 0)
-    # The first date has no prior book.
-    return turnover.where(pd.Series(np.arange(len(held)) > 0, index=held.index))
+    # The first date, and one that follows a blank date, has no prior book.
+    return turnover.where(labelled.shift(1, fill_value=False))[labelled]
 
 
 def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
@@ -96,8 +92,8 @@ def quantile_turnover(quantiles: pd.DataFrame, quantile=None):
     measure (as in alphalens). A full replacement is 1. For a quantile that
     keeps its size, names that leave equal names that enter, so this is
     also the share of the book sold. Multiply the mean by periods per year
-    for an annual figure. The first date is NaN, as is a date when nobody
-    is in the quantile.
+    for an annual figure. The first date is NaN, as is a date that follows
+    one without any labels and a date when nobody is in the quantile.
 
     Args:
         quantiles: Quantile labels, one row per date and one column per asset.

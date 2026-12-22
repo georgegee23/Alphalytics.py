@@ -1,5 +1,7 @@
 """Tests for alphalytics.returns.metrics — return calculations."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +18,7 @@ from alphalytics.returns import (
     rolling_annualized_return,
     average_gain,
     average_loss,
+    performance_table,
 )
 
 
@@ -45,6 +48,30 @@ class TestReturnYTD:
         result = ytd_return(empty)
         assert (result == 0).all()
 
+    def test_mid_year_launch_is_nan_alone_or_beside_an_older_fund(self):
+        idx = pd.date_range("2022-01-31", periods=24, freq="ME")
+        frame = pd.DataFrame({"Old": 0.01, "New": 0.01}, index=idx)
+        frame.loc[:"2023-06-30", "New"] = np.nan
+        assert np.isnan(ytd_return(frame)["New"])
+        alone = frame.loc["2023-07-31":, ["New"]]
+        assert np.isnan(ytd_return(alone)["New"])
+        assert np.isnan(performance_table(alone).loc["New", "YTD"])
+        assert calendar_returns(alone).empty
+        # Data that begin with the year have a YTD.
+        assert ytd_return(frame.loc["2023"])["Old"] == pytest.approx(1.01 ** 12 - 1)
+
+    def test_daily_and_unrecognized_frequencies(self):
+        daily = pd.DataFrame({"A": 0.001}, index=pd.bdate_range("2021-01-04", "2021-03-31"))
+        assert ytd_return(daily)["A"] == pytest.approx(1.001 ** len(daily) - 1)
+        assert np.isnan(ytd_return(daily.iloc[10:])["A"])
+        irregular = pd.DataFrame({"A": 0.05}, index=pd.to_datetime(["2021-01-20", "2021-03-10", "2021-05-31"]))
+        assert ytd_return(irregular)["A"] == pytest.approx(1.05 ** 3 - 1)
+        assert np.isnan(ytd_return(irregular.iloc[1:])["A"])
+        # One row: the caller's frequency settles it.
+        june = pd.DataFrame({"A": [0.05]}, index=pd.to_datetime(["2021-06-30"]))
+        assert np.isnan(ytd_return(june)["A"])
+        assert ytd_return(june, periods_per_year=2)["A"] == pytest.approx(0.05)
+
 
 class TestAnnReturn:
     def test_basic(self, returns_df):
@@ -58,6 +85,17 @@ class TestAnnReturn:
     def test_years_below_one_raises(self, returns_df):
         with pytest.raises(ValueError):
             annualized_return(returns_df, years=0)
+
+    def test_float_periods_per_year(self, returns_df):
+        whole = annualized_return(returns_df, years=1, periods_per_year=12.0)
+        assert whole.equals(annualized_return(returns_df, years=1, periods_per_year=12))
+        pd.testing.assert_frame_equal(performance_table(returns_df, 12.0), performance_table(returns_df, 12))
+        # 3 x 365.25 / 7 = 156.5 weeks: the nearest whole row.
+        weekly = pd.DataFrame({"A": np.random.default_rng(0).normal(0, 0.02, 200)},
+                              index=pd.date_range("2018-01-05", periods=200, freq="W-FRI"))
+        rows = round(3 * 365.25 / 7)
+        expected = (1 + weekly["A"].iloc[-rows:]).prod() ** (1 / 3) - 1
+        assert annualized_return(weekly, years=3, periods_per_year=365.25 / 7)["A"] == pytest.approx(expected)
 
     def test_infers_monthly_frequency(self, returns_df):
         inferred = annualized_return(returns_df, years=1)
@@ -149,6 +187,39 @@ class TestCalendarTrailing:
             calendar = annualized_return(rets, years=k, annualize="calendar")
             assert calendar.to_numpy() == pytest.approx(
                 annualized_return(rets, years=k, periods_per_year=12).to_numpy())
+
+    @pytest.mark.parametrize("end, base", [
+        ("2018-03-29", "2017-03-31"), ("2024-03-28", "2023-03-31"),  # Good Friday ends the month
+        ("2021-05-28", "2020-05-31"),                                # Memorial Day ends the month
+        ("2023-03-30", "2022-03-30"),                                # a trading day is still to come
+        ("2022-04-14", "2021-04-14"),                                # Good Friday, mid-month
+    ])
+    def test_daily_month_end_before_a_holiday(self, end, base):
+        idx = pd.bdate_range("2015-01-01", end)
+        rets = pd.DataFrame({"A": 0.0004}, index=idx)
+        rows = int((idx > base).sum())
+        assert annualized_return(rets, years=1, annualize="calendar")["A"] == pytest.approx(1.0004 ** rows - 1)
+
+    @pytest.mark.parametrize("last", ["2018-03-29", "2021-05-28", "2024-03-28", "2021-12-30"])
+    def test_last_trading_day_data_lines_up(self, last):
+        # The last one is not a US holiday: Tokyo and Frankfurt close on December 31.
+        months = pd.date_range(end=pd.Timestamp(last) + pd.offsets.MonthEnd(0), periods=73, freq="BME")
+        idx = months[months < last].append(pd.DatetimeIndex([last]))
+        rets = pd.DataFrame({"A": np.random.default_rng(3).normal(0.01, 0.03, len(idx))}, index=idx)
+        calendar = performance_table(rets, annualize="calendar", start="2010-01-01")
+        periods = performance_table(rets, periods_per_year=12)
+        columns = ["1M", "3M", "1 Year", "3 Year", "5 Year"]
+        assert periods.loc["A", columns].notna().all()
+        assert calendar.loc["A", columns].to_numpy() == pytest.approx(periods.loc["A", columns].to_numpy())
+
+    def test_monthly_data_dated_before_month_end_line_up(self):
+        for idx in (pd.date_range("2018-01-01", "2024-04-30", freq="WOM-4FRI"),
+                    pd.date_range("2018-01-01", "2024-04-30", freq="MS") + pd.Timedelta(days=23)):
+            rets = pd.DataFrame({"A": np.random.default_rng(4).normal(0.01, 0.03, len(idx))}, index=idx)
+            for k in (1, 3, 5):
+                calendar = annualized_return(rets, years=k, annualize="calendar")
+                assert calendar.to_numpy() == pytest.approx(
+                    annualized_return(rets, years=k, periods_per_year=12).to_numpy())
 
     def test_weekly_one_year(self):
         idx = pd.date_range("2018-01-05", periods=298, freq="W-FRI")  # ends mid-month
@@ -474,12 +545,45 @@ class TestCumgrowth:
         result = cumulative_growth(returns_df, init_value=100)
         assert result.iloc[0].eq(100).all() or result.iloc[0].ge(99).all()
 
+    def test_starts_on_the_base_date(self):
+        prices = pd.DataFrame({"A": [100.0, 110.0, 121.0, 60.5]}, index=pd.date_range("2020-12-31", periods=4, freq="ME"))
+        growth = cumulative_growth(prices.pct_change(), init_value=100)
+        # The base date is in the index, so growth reproduces the prices, row for row.
+        assert growth.index.equals(prices.index)
+        assert growth["A"].to_numpy() == pytest.approx(prices["A"].to_numpy())
+        # Without its row, one is prepended on that date.
+        prepended = cumulative_growth(prices.pct_change().iloc[1:], init_value=100)
+        pd.testing.assert_frame_equal(prepended, growth, check_freq=False)
+
+    def test_blank_rows_before_the_base_date_stay_blank(self, monthly_index):
+        returns = pd.DataFrame({"A": 0.1, "B": 0.1}, index=monthly_index[:6])
+        returns.iloc[:3] = np.nan
+        returns.iloc[3, 1] = np.nan
+        growth = cumulative_growth(returns)
+        assert growth.iloc[:2].isna().all(axis=None)
+        assert growth.iloc[2].tolist() == [1.0, 1.0]
+        assert growth.iloc[-1].tolist() == pytest.approx([1.1 ** 3, 1.1 ** 2])
+
 
 class TestAnnualizedRollingReturn:
     def test_basic(self, returns_df):
         result = rolling_annualized_return(returns_df, window=12, periods_per_year=12)
         assert isinstance(result, pd.DataFrame)
         assert len(result) == len(returns_df)
+
+    def test_total_loss_in_the_window(self):
+        idx = pd.date_range("2020-01-31", periods=8, freq="ME")
+        returns = pd.DataFrame({"Lost": [0.1, -1.0, 0.1, 0.1, 0.1, 0.1, np.nan, 0.1],
+                                "Short": [0.1, -1.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]}, index=idx)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = rolling_annualized_return(returns, window=3, periods_per_year=12)
+        # The windows with the -100% month lose everything; later ones, and one with a gap, do not.
+        assert result["Lost"].tolist() == pytest.approx([np.nan] * 2 + [-1.0] * 2 + [1.1 ** 12 - 1] * 2 + [np.nan] * 2, nan_ok=True)
+        static = annualized_return_since_inception(returns["Lost"].iloc[1:4], periods_per_year=12)
+        assert result["Lost"].iloc[3] == static
+        # A return below -100% has no growth path.
+        assert result["Short"].iloc[2:4].isna().all() and result["Short"].iloc[4:].notna().all()
 
     def test_window_too_large_warns(self, returns_df):
         with pytest.warns(UserWarning):

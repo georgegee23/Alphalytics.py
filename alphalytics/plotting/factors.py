@@ -153,7 +153,8 @@ def plot_quantile_correlations(returns: pd.DataFrame, title: str = None):
 def plot_ic_series(ic: pd.Series, window: int, ax=None):
     """The IC by date (left axis) and its rolling mean over ``window`` dates (right axis).
 
-    Every IC is drawn; the rolling mean starts once ``window`` ICs exist.
+    Every IC is drawn; the rolling mean starts once ``window`` ICs exist,
+    and is empty when there are fewer.
     """
     ic = ic.dropna()
     data = pd.concat([ic, ic.rolling(window).mean()], axis=1)
@@ -171,7 +172,8 @@ def plot_ic_series(ic: pd.Series, window: int, ax=None):
 
     # Center the left y-axis around 0
     bound = data["IC"].abs().max()
-    ax1.set_ylim(-bound, bound)
+    if bound > 0:
+        ax1.set_ylim(-bound, bound)
     ax1.legend(["IC"], loc='upper left')
     ax1.hlines(0, data.index[0], data.index[-1], color='gray', linestyle='--', alpha=0.5)
 
@@ -183,7 +185,8 @@ def plot_ic_series(ic: pd.Series, window: int, ax=None):
 
     # Center the right y-axis around 0
     bound = data["Rolling Mean"].abs().max()
-    ax2.set_ylim(-bound, bound)
+    if bound > 0:
+        ax2.set_ylim(-bound, bound)
 
     return fig, ax1
 
@@ -214,13 +217,13 @@ def plot_ic_hist(ic: pd.Series, ax=None):
 
 
 def plot_ic_qq(ic: pd.Series, ax=None):
-    """Normal Q-Q plot of the IC."""
+    """Normal Q-Q plot of the IC, over the dates that have one."""
     if ax is None:
         fig, ax = plt.subplots()
     else:
         fig = ax.get_figure()
 
-    probplot(ic, dist="norm", plot=ax)
+    probplot(ic.dropna(), dist="norm", plot=ax)
 
     ax.set_title('IC Normal Dist. Q-Q')
     ax.set_xlabel('Normal Distribution Quantile')
@@ -302,6 +305,9 @@ def plot_ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int 
                   periods_label: str = "Periods", cumulative: bool = True, groups=None):
     """Mean IC and its t-test p-value at each horizon from 1 to ``max_periods``.
 
+    A cumulative horizon that leaves fewer than two non-overlapping ICs has
+    no p-value, so that line can end before the other (see `ic_summary`).
+
     ``cumulative`` and ``groups`` are passed to `ic_decay`: the compounded
     return over each horizon (True) or the single return at its end
     (False), and the groups to compare assets within.
@@ -379,8 +385,9 @@ def plot_quantile_turnover(quantiles: pd.DataFrame, periods_per_year: int = None
     if periods_per_year is None:
         periods_per_year = _infer_periods_per_year(quantiles.index)
     annual = quantile_turnover(quantiles).mean() * periods_per_year
-    ax = annual.plot(kind="bar", title="Annual Quantile Turnover", figsize=figsize, color='black')
+    fig, ax = plt.subplots(figsize=figsize)
+    annual.plot(kind="bar", title="Annual Quantile Turnover", ax=ax, color='black')
     ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1))
     ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
 
-    return ax.get_figure(), ax
+    return fig, ax

@@ -15,6 +15,18 @@ import pandas as pd
 from alphalytics.utils import _checks_dates, _infer_periods_per_year
 
 
+def _rolling_growth(returns: Union[pd.Series, pd.DataFrame], window: int) -> Union[pd.Series, pd.DataFrame]:
+    """Product of ``1 + r`` over each full window: 0 when it holds a -100% return, NaN for one below that.
+
+    Summed as logs. A total loss is kept out of them (log 0 is -inf, which a
+    rolling sum cannot take back out) and applied afterwards.
+    """
+    wiped = returns == -1
+    logs = np.log1p(returns.where(returns >= -1).mask(wiped, 0.0))
+    growth = np.exp(logs.rolling(window, min_periods=window).sum())
+    return growth.mask((wiped.astype(float).rolling(window).max() > 0) & growth.notna(), 0.0)
+
+
 @_checks_dates
 def rolling_volatility(returns: Union[pd.Series, pd.DataFrame], window: int,
     periods_per_year: int = None, ddof: int = 1) -> Union[pd.Series, pd.DataFrame]:
@@ -66,7 +78,8 @@ def rolling_annualized_return(returns: Union[pd.Series, pd.DataFrame], window: i
     -------
     pd.Series or pd.DataFrame
         Annualized rolling returns with NaN for the first (window - 1) rows.
-        Shape matches the input — NaN rows are NOT dropped.
+        Shape matches the input — NaN rows are NOT dropped. A window that
+        holds a -100% return is -1.
 
     Notes
     -----
@@ -93,12 +106,7 @@ def rolling_annualized_return(returns: Union[pd.Series, pd.DataFrame], window: i
     if periods_per_year <= 0:
         raise ValueError(f"periods_per_year must be positive, got {periods_per_year}")
 
-    log_returns = np.log1p(returns)
-    rolling_log_sum = log_returns.rolling(window=window).sum()
-    rolling_cumulative = np.expm1(rolling_log_sum)
-    annualization_factor = periods_per_year / window
-
-    return (1 + rolling_cumulative) ** annualization_factor - 1
+    return _rolling_growth(returns, window) ** (periods_per_year / window) - 1
 
 
 @_checks_dates
@@ -173,8 +181,8 @@ def rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmark: pd
         result = excess.rolling(window=window, min_periods=window).mean() * periods_per_year
     elif method == "geometric":
         ann_factor = periods_per_year / window
-        rol_strat = np.exp(np.log1p(strat_df).rolling(window, min_periods=window).sum()) ** ann_factor - 1
-        rol_bench = np.exp(np.log1p(bench).rolling(window, min_periods=window).sum()) ** ann_factor - 1
+        rol_strat = _rolling_growth(strat_df, window) ** ann_factor - 1
+        rol_bench = _rolling_growth(bench, window) ** ann_factor - 1
         result = rol_strat.sub(rol_bench, axis=0)
     else:
         raise ValueError(f"method must be 'arithmetic' or 'geometric', got '{method}'")
@@ -251,7 +259,8 @@ def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark
 
     Returns:
         pd.Series (Series input) or pd.DataFrame (one column per strategy)
-        of rolling information ratios.
+        of rolling information ratios. NaN for a window over which the
+        excess return never varies.
     """
     rol_ar = rolling_active_return(returns, benchmark,
         window, periods_per_year, method="arithmetic")
@@ -264,9 +273,14 @@ def rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark
         rol_ar = rol_ar.to_frame()
         rol_te = rol_te.to_frame()
 
-    rolling_ir = (rol_ar / rol_te).replace([np.inf, -np.inf], np.nan).dropna(how="all")
+    # A window of constant excess return has no tracking error. The rolling
+    # deviation leaves a rounding residue there, so look at the range instead.
+    strat_df, bench = _as_frame(returns)[0].align(benchmark, join="inner", axis=0)
+    excess = strat_df.sub(bench, axis=0).rolling(window)
+    varies = (excess.max() - excess.min()) > 1e-12
+    rolling_ir = (rol_ar / rol_te).where(varies).replace([np.inf, -np.inf], np.nan)
 
-    return rolling_ir.iloc[:, 0] if was_series else rolling_ir
+    return _finish(rolling_ir, was_series)
 
 
 @_checks_dates

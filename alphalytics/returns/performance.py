@@ -69,13 +69,19 @@ def trailing_return(returns: pd.DataFrame, periods: int) -> pd.Series:
 
 
 @_checks_dates
-def ytd_return(returns: pd.DataFrame) -> pd.Series:
+def ytd_return(returns: pd.DataFrame, periods_per_year: int | float | None = None) -> pd.Series:
     """
     Calculates YTD return using the calendar year of the last available date.
     Assumes returns has a sorted DatetimeIndex.
 
     A column with no observation on or before the first date of that year
-    (it launched during the year) or on the last date is NaN.
+    (it launched during the year) or on the last date is NaN. Every column
+    is NaN when the data themselves begin part-way through the year, as in
+    `calendar_returns`.
+
+    ``periods_per_year`` is used only to recognize the first period of the
+    year. It is inferred from the index when omitted; when the dates have no
+    recognized frequency, the data must begin in January.
     """
     if returns.empty:
         return pd.Series(0.0, index=returns.columns)
@@ -86,10 +92,19 @@ def ytd_return(returns: pd.DataFrame) -> pd.Series:
     # Slice only the returns belonging to that year
     in_year = returns.index.year == current_year
     ytd_data = returns[in_year]
+    start = int(np.argmax(in_year))
 
     # Calculate geometric return for that slice
     ytd_rets = (ytd_data + 1).prod() - 1
-    ytd_rets = ytd_rets.where(_covers_window(returns, int(np.argmax(in_year))), np.nan)
+    covered = _covers_window(returns, start)
+    if start == 0:
+        if periods_per_year is None:
+            try:
+                periods_per_year = _infer_periods_per_year(returns.index)
+            except ValueError:
+                periods_per_year = 12
+        covered &= _starts_year(returns.index[0], periods_per_year)
+    ytd_rets = ytd_rets.where(covered, np.nan)
     ytd_rets.name = "YTD"
     return ytd_rets
 
@@ -99,7 +114,7 @@ def ytd_return(returns: pd.DataFrame) -> pd.Series:
 _EDGE_SLACK_DAYS = 3
 
 
-def _starts_year(date: pd.Timestamp, periods_per_year: int) -> bool:
+def _starts_year(date: pd.Timestamp, periods_per_year: int | float) -> bool:
     """Whether ``date`` falls in the first period of its calendar year."""
     if periods_per_year <= 12:
         return date.month <= 12 // periods_per_year
@@ -180,8 +195,9 @@ def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: i
 
     The two methods choose the window differently:
 
-    - ``"periods"`` (default): the last ``years * periods_per_year`` rows.
-      ``periods_per_year`` is inferred from the index when omitted.
+    - ``"periods"`` (default): the last ``years * periods_per_year`` rows,
+      to the nearest row. ``periods_per_year`` is inferred from the index
+      when omitted.
     - ``"calendar"``: the rows dated within ``years`` calendar years of the
       last date -- the exact span a trailing return "as of" that date
       covers, however many sessions it held. The data must reach back to
@@ -206,7 +222,7 @@ def annualized_return(returns: pd.DataFrame, years: int = 3, periods_per_year: i
     if periods_per_year is None:
         periods_per_year = _infer_periods_per_year(returns.index)
 
-    n = years * periods_per_year
+    n = round(years * periods_per_year)
 
     # Safety check: If history is shorter than requested periods, return NaN.
     # Keep the label so a table built from these columns stays readable.
@@ -488,10 +504,19 @@ def cumulative_growth(returns: pd.DataFrame, init_value: float = 1.0) -> pd.Data
         init_value: Starting value for the growth series.
 
     Returns:
-        Cumulative growth values, prepended with an initial-value row
-        if the index frequency can be inferred.
+        Cumulative growth values that start from ``init_value`` on the base
+        date, one period before the first return. When the index has that
+        date, as the leading NaN row that ``prices.pct_change()`` leaves,
+        its row holds the value; otherwise a row is prepended, if the index
+        frequency can be inferred.
     """
     growth = (returns + 1).cumprod() * init_value
+
+    has_return = returns.notna().any(axis=1).to_numpy()
+    first = int(has_return.argmax()) if has_return.any() else 0
+    if first > 0:
+        growth.iloc[first - 1] = init_value
+        return growth
 
     dt_freq = returns.index.inferred_freq
 

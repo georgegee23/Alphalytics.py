@@ -9,16 +9,18 @@ import pandas as pd
 import pytest
 
 from alphalytics.plotting.performance import (
-    plot_capture_hit_rate, plot_risk_return, plot_sortino,
+    plot_capm, plot_capture_hit_rate, plot_compare_drawdowns, plot_deviation, plot_hit_rates,
+    plot_risk_return, plot_risk_stability, plot_rolling_active_return,
+    plot_rolling_information_ratio, plot_rolling_overunder, plot_sortino, plot_win_loss,
     plot_cumulative_performance, plot_trailing_performance,
 )
-from alphalytics.returns import performance_table
+from alphalytics.returns import capm_table, compare_drawdowns, performance_table, vol_of_vol
 from alphalytics.returns import annualized_return_common_inception
 from alphalytics.returns.ratios import sharpe_ratio, sortino_ratio
 from alphalytics.returns import annualized_volatility, annualized_return_since_inception
 from alphalytics.factors import ic_decay, information_coefficient, quantile_returns, to_quantiles
 from alphalytics.plotting.factors import (
-    plot_ic_decay, plot_ic_summary, plot_quantile_forward_returns,
+    plot_ic_decay, plot_ic_qq, plot_ic_summary, plot_quantile_forward_returns,
     plot_quantile_risk_metrics, plot_quantile_turnover,
 )
 
@@ -117,6 +119,13 @@ class TestFrequencyDefaults:
             assert cells[(1, 7)].get_text().get_text() == "N/A"
         finally:
             plt.close(fig)
+
+    def test_growth_of_one_dollar_has_distinct_ticks(self, strategy_returns):
+        fig, axes = plot_cumulative_performance(strategy_returns)
+        fig.canvas.draw()
+        labels = [t.get_text() for t in axes[0].get_yticklabels()]
+        assert len(labels) > 2 and len(set(labels)) == len(labels)
+        plt.close(fig)
 
     def test_trailing_performance_infers_daily(self, strategy_returns):
         fig, ax = plot_trailing_performance(strategy_returns)
@@ -274,3 +283,111 @@ class TestFactorPlots:
         plt.close(fig)
         fig, ax = plot_quantile_turnover(quantiles)
         plt.close(fig)
+
+    def test_quantile_turnover_does_not_draw_on_an_open_figure(self, factor_data):
+        factor, _ = factor_data
+        open_fig, open_ax = plt.subplots()
+        fig, ax = plot_quantile_turnover(to_quantiles(factor, 5), figsize=(9, 3))
+        assert fig is not open_fig and not open_ax.patches
+        assert len(ax.patches) == 5
+        assert fig.get_size_inches().tolist() == [9, 3]
+        plt.close("all")
+
+    def test_ic_qq_takes_the_raw_ic(self, factor_data):
+        ic = information_coefficient(*factor_data, 4)
+        assert ic.isna().any()
+        fig, ax = plot_ic_qq(ic)
+        assert np.isfinite(ax.get_lines()[1].get_ydata()).all()
+        plt.close(fig)
+
+    def test_ic_summary_with_a_window_longer_than_the_history(self, factor_data):
+        factor, returns = factor_data
+        fig, axes = plot_ic_summary(factor, returns, window=500)
+        assert axes[2].get_lines()[0].get_ydata().size == 119
+        plt.close(fig)
+
+
+class TestSingleStrategyCharts:
+    def test_hit_rates_reject_several_strategies(self, strategy_returns, benchmark_returns):
+        with pytest.raises(ValueError, match="returns must be a single series, got 3 columns"):
+            plot_hit_rates(strategy_returns, benchmark_returns)
+        with pytest.raises(ValueError, match="single series"):
+            plot_win_loss(strategy_returns, benchmark_returns)
+        heights = []
+        for returns in (strategy_returns["Fund A"], strategy_returns[["Fund A"]]):
+            fig, ax = plot_hit_rates(returns, benchmark_returns)
+            heights.append([p.get_height() for p in ax.patches])
+            plt.close(fig)
+        assert heights[0] == heights[1]
+        assert heights[0][0] == pytest.approx((strategy_returns["Fund A"] > benchmark_returns).mean())
+
+    def test_win_loss_without_a_losing_period(self, benchmark_returns):
+        # Always ahead in up markets, mixed in down markets.
+        ahead = benchmark_returns + np.where(benchmark_returns > 0, 0.001, 0.002 * np.resize([1, -1], 252))
+        fig, ax = plot_win_loss(ahead, benchmark_returns)
+        labels = [t.get_text() for t in ax.texts]
+        assert labels[1] == "\N{INFINITY}" and labels[0].endswith("x") and labels[2].endswith("x")
+        assert ax.patches[1].get_height() == ax.get_ylim()[1]
+        plt.close(fig)
+        fig, ax = plot_win_loss(benchmark_returns + 0.001, benchmark_returns)
+        assert [t.get_text() for t in ax.texts] == ["\N{INFINITY}"] * 3
+        plt.close(fig)
+
+    def test_capm_takes_the_risk_free_rate(self, strategy_returns, benchmark_returns):
+        fig, ax = plot_capm(strategy_returns, benchmark_returns, markers="o", rfr=0.001)
+        expected = capm_table(strategy_returns, benchmark_returns, rfr=0.001)["Annualized Alpha"]
+        drawn = np.concatenate([c.get_offsets()[:, 1] for c in ax.collections])
+        assert np.isin(np.round(expected, 10), np.round(drawn, 10)).all()
+        plt.close(fig)
+
+
+class TestShortHistories:
+    """A series too short for a statistic must not break or hide the others."""
+
+    def test_risk_stability_keeps_the_other_points_in_view(self, strategy_returns):
+        frame = strategy_returns.copy()
+        frame.iloc[:-20, 0] = np.nan       # Fund A: 20 returns, too few for a 36-period window
+        for anchor_zero in (True, False):
+            fig, ax = plot_risk_stability(frame, window=36, anchor_zero=anchor_zero)
+            low, high = ax.get_ylim()
+            for fund in ("Fund B", "Fund C"):
+                assert low < vol_of_vol(frame[fund], window=36, periods_per_year=252, normalized=True) < high
+            plt.close(fig)
+
+    def test_scatters_skip_an_empty_series(self, strategy_returns):
+        frame = strategy_returns.copy()
+        frame["Fund A"] = np.nan
+        for plot in (plot_risk_return, plot_sortino, plot_deviation, plot_risk_stability):
+            for anchor_zero in (True, False):
+                fig, ax = plot(frame, anchor_zero=anchor_zero)
+                x, y = ax.collections[1].get_offsets()[0]
+                assert ax.get_xlim()[0] < x < ax.get_xlim()[1] and ax.get_ylim()[0] < y < ax.get_ylim()[1]
+                plt.close(fig)
+
+    def test_compare_drawdowns_before_the_fund_existed(self):
+        idx = pd.date_range("2015-01-31", periods=60, freq="ME")
+        bench = pd.Series(0.01, index=idx, name="Bench")
+        bench.iloc[5:9] = -0.05
+        fund = pd.DataFrame({"New": bench.where(np.arange(60) >= 40)})
+        fig, axes = plot_compare_drawdowns(compare_drawdowns(fund, bench, n=1))
+        assert np.isfinite(axes[0].get_ylim()).all()
+        plt.close(fig)
+
+    def test_overunder_counts_the_windows_with_a_total_loss(self, strategy_returns, benchmark_returns):
+        fund = strategy_returns["Fund A"].copy()
+        fund.iloc[-1] = -1.0
+        fig, ax = plot_rolling_overunder(fund, benchmark_returns, window=12)
+        points = np.concatenate([c.get_offsets() for c in ax.collections if len(c.get_offsets()) > 1])
+        assert len(points) == 252 - 11 and points.min() == -1.0
+        plt.close(fig)
+
+    @pytest.mark.parametrize("plot", [plot_rolling_active_return, plot_rolling_information_ratio])
+    def test_rolling_window_longer_than_the_history(self, strategy_returns, benchmark_returns, plot):
+        for returns in (strategy_returns, strategy_returns["Fund A"]):
+            fig, ax = plot(returns, benchmark_returns, window=300)
+            assert "no full window" in ax.texts[0].get_text()
+            plt.close(fig)
+            fig, ax = plot(returns, benchmark_returns, window=60)
+            dates = strategy_returns.index[[59, -1]].strftime("%m/%d/%Y")
+            assert ax.texts[0].get_text().endswith(f"Time Period: {dates[0]} to {dates[1]}")
+            plt.close(fig)

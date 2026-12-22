@@ -9,6 +9,7 @@ from typing import Optional, Union
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import GoodFriday, USMemorialDay
 
 from alphalytics.utils import _infer_periods_per_year  # noqa: F401  (shared here)
 
@@ -59,14 +60,35 @@ def _as_base_date(start: DateLike, index: pd.DatetimeIndex) -> pd.Timestamp:
     return start
 
 
+def _is_month_end(date: pd.Timestamp) -> bool:
+    """Whether ``date`` is the last day of its month, or the last trading day.
+
+    The trading days left in the month are its weekdays, less Good Friday
+    and Memorial Day: the only US market holidays that can fall on the last
+    weekday of a month (e.g. Good Friday, 2024-03-29).
+    """
+    if date.is_month_end:
+        return True
+    if date.dayofweek > 4:
+        return False
+    day = date.tz_localize(None).normalize()
+    next_day, next_month = day + pd.Timedelta(days=1), day + pd.offsets.MonthBegin(1)
+    holidays = [d for rule in (GoodFriday, USMemorialDay) for d in rule.dates(day, next_month)]
+    return bool(np.busday_count(next_day.date(), next_month.date(), holidays=[d.date() for d in holidays]) == 0)
+
+
 def _calendar_window_start(index: pd.DatetimeIndex, months: int) -> Optional[int]:
     """Position of the first row of the trailing window ``months`` calendar months long.
 
     The window ends on the last date. Its calendar start is that date
     ``months`` months earlier, moved to its month end when the last date is
-    a month end or the last business day of its month, so month-end data
-    (business month-ends included) lines up month for month. The window
-    holds the rows dated after the start.
+    a month end or the last trading day of its month (see `_is_month_end`),
+    so month-end data lines up month for month. The window holds the rows
+    dated after the start.
+
+    Monthly or coarser data that end a few days before the month does are
+    tried at the month end too, when the plain date finds no base: their
+    last trading day may precede a holiday of another market.
 
     The base -- the last date on or before the start -- must be in the
     index, and no further before the start than the slack: one period less
@@ -77,19 +99,23 @@ def _calendar_window_start(index: pd.DatetimeIndex, months: int) -> Optional[int
     """
     if len(index) < 2:
         return None
-    end = index[-1]
-    cutoff = end - pd.DateOffset(months=months)
-    if end.is_month_end or end + pd.offsets.BMonthEnd(0) == end:
-        cutoff = cutoff + pd.offsets.MonthEnd(0)
-
-    base_pos = int(index.searchsorted(cutoff, side="right")) - 1
-    if base_pos < 0:
-        return None
-
     median_gap = pd.Series(index).diff().dt.days.median()
     slack = _WINDOW_SLACK_DAYS
     if median_gap < 27:
         slack = max(slack, median_gap - 1)
-    if (cutoff - index[base_pos]).days > slack:
-        return None
-    return base_pos + 1
+
+    end = index[-1]
+    cutoff = end - pd.DateOffset(months=months)
+    month_end = cutoff + pd.offsets.MonthEnd(0)
+    if _is_month_end(end):
+        cutoffs = [month_end]
+    elif median_gap >= 27 and end.days_in_month - end.day <= _WINDOW_SLACK_DAYS:
+        cutoffs = [cutoff, month_end]
+    else:
+        cutoffs = [cutoff]
+
+    for cutoff in cutoffs:
+        base_pos = int(index.searchsorted(cutoff, side="right")) - 1
+        if base_pos >= 0 and (cutoff - index[base_pos]).days <= slack:
+            return base_pos + 1
+    return None

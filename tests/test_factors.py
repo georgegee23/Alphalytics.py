@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.stats import binomtest, ttest_1samp, wilcoxon
-from scipy.stats import t as student_t
 
 from alphalytics.factors import (
     forward_returns,
@@ -16,7 +15,7 @@ from alphalytics.factors import (
     factor_autocorrelation, factor_autocorrelation_decay, factor_rank_autocorrelation,
     quantile_turnover,
 )
-from alphalytics.factors.ic import _overlap_t_pvalue
+from alphalytics.factors.ic import _ic_stats
 
 
 @pytest.fixture
@@ -121,6 +120,30 @@ class TestInformationCoefficient:
         with pytest.raises(ValueError):
             information_coefficient(factor_df, asset_returns, method="rank")
 
+    @pytest.mark.parametrize("value", [0.1, 0.3, 1.0, 1.1])
+    def test_constant_side_is_nan(self, factor_df, asset_returns, value):
+        # Rounding leaves a constant like 0.1 with tiny deviations from its mean.
+        for method in ("pearson", "spearman"):
+            factor = factor_df.copy()
+            factor.iloc[4] = value
+            ic = information_coefficient(factor, asset_returns, method=method)
+            assert np.isnan(ic.iloc[4]) and ic.count() == len(ic) - 2
+        factor = factor_df.assign(Asset3=value)
+        by_asset = time_series_ic(factor, asset_returns, method="pearson")
+        assert np.isnan(by_asset["Asset3"]) and by_asset.count() == 9
+
+    def test_pearson_is_pairwise_complete(self, factor_df, asset_returns):
+        factor, returns = factor_df.copy(), asset_returns.copy()
+        factor.iloc[3, :2] = np.nan
+        returns.iloc[4, 5] = np.nan
+        ic = information_coefficient(factor, returns, method="pearson")
+        pair = pd.concat([factor.iloc[3], returns.iloc[4]], axis=1).dropna()
+        assert len(pair) == 7
+        assert ic.iloc[3] == pytest.approx(np.corrcoef(pair.to_numpy().T)[0, 1])
+        by_asset = time_series_ic(factor, returns, method="pearson")
+        pair = pd.concat([factor["Asset5"], returns["Asset5"].shift(-1)], axis=1).dropna()
+        assert by_asset["Asset5"] == pytest.approx(np.corrcoef(pair.to_numpy().T)[0, 1])
+
     def test_time_series_ic(self, factor_df, asset_returns):
         result = time_series_ic(factor_df, asset_returns)
         assert isinstance(result, pd.Series)
@@ -213,26 +236,16 @@ class TestICSummary:
         assert row["IC > 0"] == pytest.approx((ic > 0).mean())
         assert row["Observations"] == len(ic)
 
-    def test_overlapping_horizon_uses_robust_tests(self, predictive):
+    def test_overlapping_horizon_tests_non_overlapping_ics(self, predictive):
         factor, returns = predictive
         periods = 4
         row = ic_summary(factor, returns, periods, alternative="two-sided").iloc[0]
         ic = information_coefficient(factor, returns, periods).dropna()
 
-        # Hansen-Hodrick: autocovariances up to lag periods - 1 in full, n - 1 divisor.
-        x = ic.to_numpy()
-        e = x - x.mean()
-        lr = sum(e[t] * e[t] for t in range(len(e)))
-        for k in (1, 2, 3):
-            lr += 2 * sum(e[t] * e[t - k] for t in range(k, len(e)))
-        assert lr > 0
-        lr /= len(x) - 1
-        t_hh = x.mean() / np.sqrt(lr / len(x))
-        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_hh), len(x) - 1))
-        assert row["T P-Value"] != pytest.approx(ttest_1samp(ic, 0).pvalue)
-
-        # Rank tests on ICs whose forward windows do not overlap.
+        # Every test runs on the ICs whose forward windows do not overlap.
         sample = ic.iloc[::periods]
+        assert row["T P-Value"] == pytest.approx(ttest_1samp(sample, 0).pvalue)
+        assert row["T P-Value"] != pytest.approx(ttest_1samp(ic, 0).pvalue)
         assert row["Wilcoxon P-Value"] == pytest.approx(wilcoxon(sample).pvalue)
         assert row["Sign P-Value"] == pytest.approx(binomtest(int((sample > 0).sum()), len(sample)).pvalue)
         # Descriptive columns still use every IC.
@@ -248,42 +261,39 @@ class TestICSummary:
         ic = information_coefficient(factor, returns, periods)
         assert ic.iloc[9:11].isna().all() and ic.iloc[-periods:].isna().all() and ic.count() == len(ic) - 5
 
-        # Autocovariances of ICs exactly k dates apart; a pair with a missing side adds nothing.
-        valid = ic.notna().to_numpy()
-        x = ic[valid].to_numpy()
-        e = np.where(valid, ic.to_numpy() - x.mean(), 0.0)
-        lr = e @ e + 2 * sum(e[k:] @ e[:-k] for k in (1, 2))
-        lr /= len(x) - 1
-        t_hh = x.mean() / np.sqrt(lr / len(x))
-        assert row["T P-Value"] == pytest.approx(2 * student_t.sf(abs(t_hh), len(x) - 1))
-        # Counting ICs instead of dates would pair dates 8 and 11 as one apart.
-        assert row["T P-Value"] != pytest.approx(_overlap_t_pvalue(ic.dropna(), periods, "two-sided"), abs=0)
-
-        # Rank tests: ICs at least 3 dates apart, in order from the first. After
+        # The tests use ICs at least 3 dates apart, in order from the first. After
         # date 6 the next IC is on date 11, not on date 12 (every third IC).
         sample = ic.iloc[[0, 3, 6, *range(11, len(ic) - periods, periods)]]
         assert sample.notna().all()
+        assert row["T P-Value"] == pytest.approx(ttest_1samp(sample, 0).pvalue)
         assert row["Wilcoxon P-Value"] == pytest.approx(wilcoxon(sample).pvalue)
         assert row["Sign P-Value"] == pytest.approx(binomtest(int((sample > 0).sum()), len(sample)).pvalue)
-        assert row["Observations"] == len(x)
+        assert row["Observations"] == ic.count()
 
-    def test_hansen_hodrick_falls_back_to_newey_west(self):
-        # ICs that swing sign every period: the autocovariances in full sum
-        # to a negative variance, the Bartlett-weighted ones do not.
-        rng = np.random.default_rng(3)
-        x = np.empty(200)
-        x[0] = 0.0
-        for t in range(1, len(x)):
-            x[t] = -0.8 * x[t - 1] + rng.normal()
-        x += 0.3
-        ic = pd.Series(x)
-        e = x - x.mean()
-        gamma0, gamma1 = e @ e, e[1:] @ e[:-1]
-        assert gamma0 + 2 * gamma1 < 0
-        nw = (gamma0 + 2 * 0.5 * gamma1) / (len(x) - 1)
-        t_nw = x.mean() / np.sqrt(nw / len(x))
-        assert _overlap_t_pvalue(ic, 2, "two-sided") == pytest.approx(2 * student_t.sf(abs(t_nw), len(x) - 1))
-        assert _overlap_t_pvalue(ic, 1, "two-sided") == pytest.approx(ttest_1samp(x, 0).pvalue)
+    @pytest.mark.parametrize("dates, periods", [(60, 12), (120, 24), (120, 50)])
+    def test_no_false_positives_at_long_horizons(self, dates, periods):
+        # ICs of a factor with no edge: each averages the noise of the next
+        # `periods` dates, so neighbours share nearly all of it.
+        rng = np.random.default_rng(0)
+        noise = rng.normal(0, 0.1, (400, dates))
+        window = np.ones(periods) / periods
+        ics = [np.convolve(row, window, mode="valid") for row in noise]
+        p_values = np.array([_ic_stats(pd.Series(ic), "two-sided", overlap=periods)["T P-Value"] for ic in ics])
+        assert (p_values < 0.05).mean() < 0.09
+        assert (p_values < 1e-6).mean() == 0
+
+    def test_too_few_non_overlapping_ics_have_no_p_value(self, predictive):
+        factor, returns = predictive
+        row = ic_summary(factor, returns, periods=20).iloc[0]    # 16 ICs, all within 20 dates
+        assert row["Observations"] == 16 and np.isfinite(row["Mean"])
+        assert np.isnan(row["T P-Value"]) and np.isnan(row["Wilcoxon P-Value"])
+
+    def test_equal_non_overlapping_ics_have_no_t_test(self):
+        ic = pd.Series([0.5, -0.5, 0.5, -0.5, 0.5])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            stats = _ic_stats(ic, "two-sided", overlap=2)
+        assert np.isnan(stats["T P-Value"])
 
     def test_constant_ic(self, asset_returns):
         row = ic_summary(asset_returns.shift(-1), asset_returns).iloc[0]
@@ -544,8 +554,9 @@ class TestFactorAutocorrelation:
         assert result["A"] == pytest.approx(frame["A"].autocorr(lag=1))
         assert result["A"] != pytest.approx(frame["A"].dropna().autocorr(lag=1))
 
-    def test_constant_asset_is_nan_without_warning(self, monthly_index):
-        frame = pd.DataFrame({"Flat": 1.0, "Trend": np.arange(36.0)}, index=monthly_index)
+    @pytest.mark.parametrize("value", [0.1, 0.7, 1.0, 1.1])
+    def test_constant_asset_is_nan_without_warning(self, monthly_index, value):
+        frame = pd.DataFrame({"Flat": value, "Trend": np.arange(36.0)}, index=monthly_index)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             result = factor_autocorrelation(frame)
@@ -587,6 +598,16 @@ class TestQuantileTurnover:
     def test_zero_holdings_gives_nan(self, monthly_index):
         data = pd.DataFrame(2, index=monthly_index[:5], columns=["A", "B", "C"])
         assert quantile_turnover(data, quantile=1).isna().all()
+
+    def test_a_blank_date_is_a_gap(self, monthly_index):
+        book = pd.DataFrame([[1, 2], [np.nan, np.nan], [2, 1], [1, 2], [1, 2]], index=monthly_index[:5],
+                            columns=["A", "B"], dtype=float)
+        result = quantile_turnover(book, quantile=1)
+        # Nothing is labelled on date 1, so date 2 has no book to compare with date 0's.
+        assert result.index.equals(monthly_index[[0, 2, 3, 4]])
+        assert result.isna().tolist() == [True, True, False, False]
+        assert result.iloc[2:].tolist() == [1.0, 0.0]
+        assert quantile_turnover(book)["Q1"].dropna().tolist() == [1.0, 0.0]
 
     def test_all_quantiles(self, factor_df):
         quantiles = to_quantiles(factor_df, n_quantiles=3, axis=1)

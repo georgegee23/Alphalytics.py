@@ -17,11 +17,37 @@ from alphalytics.returns.capture import capture_table
 from alphalytics.returns.consistency import (hit_rate, win_loss_ratio, bull_win_loss_ratio,
                                              bear_win_loss_ratio)
 from alphalytics.returns.performance import annualized_return_common_inception
-from alphalytics.returns.rolling import (rolling_annualized_return, rolling_active_return,
+from alphalytics.returns.rolling import (_rolling_growth, rolling_annualized_return, rolling_active_return,
                                          rolling_information_ratio)
 from alphalytics.returns.volatility import (annualized_downside_deviation, annualized_upside_deviation,
                                             annualized_volatility, vol_of_vol)
 from alphalytics.utils import _infer_periods_per_year
+
+
+def _finite(values: list) -> list:
+    """The finite values, to set axis limits from; [0.0] when there are none.
+
+    Python's max and min keep a leading NaN, so one series without a value
+    would otherwise set the limits for all of them.
+    """
+    return [v for v in values if np.isfinite(v)] or [0.0]
+
+
+def _one_series(data: Union[pd.Series, pd.DataFrame], name: str) -> pd.Series:
+    """``data`` as a Series, for a chart of a single strategy."""
+    if isinstance(data, pd.DataFrame):
+        if data.shape[1] != 1:
+            raise ValueError(f"{name} must be a single series, got {data.shape[1]} columns; pass one, "
+                             f"e.g. {name}[{name}.columns[0]]")
+        return data.iloc[:, 0]
+    return data
+
+
+def _time_period(index: pd.DatetimeIndex) -> str:
+    """The dates a rolling chart covers, for its subtitle."""
+    if index.empty:
+        return "none (no full window)"
+    return f"{index.min():%m/%d/%Y} to {index.max():%m/%d/%Y}"
 
 
 ####### PERFORMANCE VISUALS #######
@@ -91,7 +117,7 @@ def plot_cumulative_performance(returns: pd.DataFrame, title: str = None, period
 
     # --- Plot 1: Cumulative Growth ---
     cumulative_growth.plot(ax=ax1, xlabel="", title="Quantile Growth of $1", fontsize=fontsize)
-    ax1.yaxis.set_major_formatter(mtick.StrMethodFormatter('${x:,.0f}'))
+    ax1.yaxis.set_major_formatter(mtick.StrMethodFormatter('${x:,.2f}'))
     ax1.legend(ncols=5, loc='upper left')
 
     # --- Plot 2: Cumulative Returns Bar Chart ---
@@ -247,6 +273,7 @@ def plot_risk_return(returns: Union[pd.Series, pd.DataFrame],
         ax.axhline(0, color='black', linewidth=1)
         ax.axvline(0, color='black', linewidth=1)
 
+    all_risks, all_rets = _finite(all_risks), _finite(all_rets)
     if xlim is not None:
         x_lo, x_hi = xlim
     elif anchor_zero:
@@ -358,6 +385,7 @@ def plot_sortino(returns: Union[pd.Series, pd.DataFrame],
         ax.axhline(0, color='black', linewidth=1)
         ax.axvline(0, color='black', linewidth=1)
 
+    all_risks, all_rets = _finite(all_risks), _finite(all_rets)
     if xlim is not None:
         x_lo, x_hi = xlim
     elif anchor_zero:
@@ -467,6 +495,7 @@ def plot_deviation(returns: Union[pd.Series, pd.DataFrame],
         ax.axhline(0, color='black', linewidth=1)
         ax.axvline(0, color='black', linewidth=1)
 
+    all_dn, all_up = _finite(all_dn), _finite(all_up)
     if xlim is not None:
         x_lo, x_hi = xlim
     elif anchor_zero:
@@ -578,6 +607,7 @@ def plot_risk_stability(returns: Union[pd.Series, pd.DataFrame],
         ax.axhline(0, color='black', linewidth=1)
         ax.axvline(0, color='black', linewidth=1)
 
+    all_vol, all_vov = _finite(all_vol), _finite(all_vov)
     if xlim is not None:
         ax.set_xlim(*xlim)
     elif anchor_zero:
@@ -1064,7 +1094,7 @@ def plot_tail_capture(returns: pd.DataFrame, benchmark: pd.Series,
 def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
               periods_per_year: int = None,
               figsize=(3, 3), colors=None, title='Beta vs. Alpha',
-              fontsize=7, markers=['o']):
+              fontsize=7, markers=['o'], rfr: float = 0.0):
     """High-level wrapper that calculates and plots CAPM Beta (x) vs Annualized Alpha (y).
 
     Args:
@@ -1081,6 +1111,8 @@ def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
         fontsize: Base font size for title, axis labels, ticks, and legend.
         markers: Marker style for scatter points. Pass a single string for
             uniform shapes, or a dict mapping index names to shapes.
+        rfr: Risk-free rate per period, passed to `capm_table`. At the
+            default 0.0, alpha includes (1 - beta) times the cash return.
 
     Returns:
         The generated matplotlib Figure and Axes objects.
@@ -1092,7 +1124,7 @@ def plot_capm(returns: pd.DataFrame, benchmark: pd.Series,
         ... )
     """
 
-    capm_df = capm_table(returns, benchmark, periods_per_year)[["Beta", "Annualized Alpha"]]
+    capm_df = capm_table(returns, benchmark, periods_per_year, rfr)[["Beta", "Annualized Alpha"]]
 
     fig, ax = plot_xy_symmetric(data=capm_df,
                                 figsize=figsize,
@@ -1113,7 +1145,7 @@ def plot_hit_rates(returns, benchmark,
     Calculates and plots the Batting Average (Win Rate) for Overall, Up, and Down markets.
 
     Parameters:
-    - returns, benchmark: pd.Series of periodic returns.
+    - returns, benchmark: pd.Series of periodic returns, one strategy at a time.
     - figsize: Tuple (width, height).
     - title: Chart title.
     - fontsize: Base font size for labels.
@@ -1123,7 +1155,7 @@ def plot_hit_rates(returns, benchmark,
     """
 
     # --- 1. Calculation Logic ---
-    data = pd.concat([returns, benchmark], axis=1).dropna()
+    data = pd.concat([_one_series(returns, "returns"), _one_series(benchmark, "benchmark")], axis=1).dropna()
     strat = data.iloc[:, 0]
     bench = data.iloc[:, 1]
 
@@ -1186,10 +1218,11 @@ def plot_win_loss(returns, benchmark,
 
     The Win/Loss Ratio is the average winning excess return divided by the
     average losing excess return (absolute value). A ratio > 1 means wins
-    are larger than losses on average.
+    are larger than losses on average. With no losing period the ratio is
+    infinite: its bar fills the axis and is labelled with the infinity sign.
 
     Parameters:
-    - returns, benchmark: pd.Series of periodic returns.
+    - returns, benchmark: pd.Series of periodic returns, one strategy at a time.
     - figsize: Tuple (width, height).
     - title: Chart title.
     - fontsize: Base font size for labels.
@@ -1199,6 +1232,7 @@ def plot_win_loss(returns, benchmark,
     """
 
     # --- 1. Calculation Logic ---
+    returns, benchmark = _one_series(returns, "returns"), _one_series(benchmark, "benchmark")
     results = pd.Series(
         [win_loss_ratio(returns, benchmark),
          bull_win_loss_ratio(returns, benchmark),
@@ -1210,11 +1244,11 @@ def plot_win_loss(returns, benchmark,
     fig, ax = plt.subplots(figsize=figsize)
 
     mpl_colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
-    bars = ax.bar(results.index, results.values, color=mpl_colors[:len(results)], alpha=0.8, width=0.6)
+    y_max = max(max(_finite(results)) * 1.3, 1.5)
+    bars = ax.bar(results.index, results.replace(np.inf, y_max), color=mpl_colors[:len(results)], alpha=0.8, width=0.6)
 
     # --- 3. Styling ---
     ax.set_title(title, fontsize=fontsize+3, fontweight='bold', pad=5)
-    y_max = max(results.max() * 1.3, 1.5)
     ax.set_ylim(0, y_max)
     ax.set_ylabel('Win/Loss Ratio', fontsize=fontsize)
 
@@ -1224,11 +1258,13 @@ def plot_win_loss(returns, benchmark,
     ax.tick_params(axis='x', labelsize=fontsize)
     ax.tick_params(axis='y', labelsize=fontsize)
 
-    for bar in bars:
-        height = bar.get_height()
-        ax.text(bar.get_x() + bar.get_width()/2., height + (y_max * 0.02),
-                f'{height:.2f}x',
-                ha='center', va='bottom', fontsize=fontsize+2, fontweight='bold')
+    for bar, ratio in zip(bars, results):
+        if pd.isna(ratio):
+            continue
+        infinite = np.isinf(ratio)
+        ax.text(bar.get_x() + bar.get_width()/2., y_max * 0.98 if infinite else ratio + (y_max * 0.02),
+                '\N{INFINITY}' if infinite else f'{ratio:.2f}x',
+                ha='center', va='top' if infinite else 'bottom', fontsize=fontsize+2, fontweight='bold')
 
     # --- 4. Add 1.0 "Break Even" Line ---
     ax.axhline(1.0, color='gray', linestyle='--', alpha=0.3, linewidth=0.5)
@@ -1314,8 +1350,7 @@ def plot_rolling_overunder(returns: pd.Series, benchmark: pd.Series,
         The matplotlib Figure and Axes objects for further customization.
 
     Note:
-        Rolling returns are computed using log-sum-exp for numerical
-        stability: ``np.exp(np.log1p(r).rolling(w).sum()) - 1``.
+        A window that holds a -100% return counts as a -100% rolling return.
 
         Colors for shaded regions, reference lines, and the legend frame
         are pulled dynamically from the active matplotlib style, so the
@@ -1327,8 +1362,8 @@ def plot_rolling_overunder(returns: pd.Series, benchmark: pd.Series,
     benchmark_name = benchmark.name or "Benchmark"
 
     # 1. Fast rolling calculation
-    strat_rolling = np.exp(np.log1p(returns).rolling(window=window).sum()) - 1
-    bench_rolling = np.exp(np.log1p(benchmark).rolling(window=window).sum()) - 1
+    strat_rolling = _rolling_growth(returns, window) - 1
+    bench_rolling = _rolling_growth(benchmark, window) - 1
 
     df = pd.concat([strat_rolling, bench_rolling], axis=1).dropna()
     df.columns = [strategy_name, benchmark_name]
@@ -1527,9 +1562,7 @@ def plot_rolling_information_ratio(returns: Union[pd.Series, pd.DataFrame], benc
         loc="left", fontweight="bold", fontsize=16, pad=25,
     )
 
-    start_date = rolling_ir.index.min().strftime("%m/%d/%Y")
-    end_date = rolling_ir.index.max().strftime("%m/%d/%Y")
-    subtitle = f"Rolling {window}-Period Information Ratio | Benchmark: {benchmark_name} | Time Period: {start_date} to {end_date}"
+    subtitle = f"Rolling {window}-Period Information Ratio | Benchmark: {benchmark_name} | Time Period: {_time_period(rolling_ir.index)}"
 
     ax.text(0, 1.02, subtitle, transform=ax.transAxes, fontsize=10, color=text_color)
 
@@ -1612,9 +1645,7 @@ def plot_rolling_active_return(returns: Union[pd.Series, pd.DataFrame], benchmar
         loc="left", fontweight="bold", fontsize=16, pad=25,
     )
 
-    start_date = rolling_ar.index.min().strftime("%m/%d/%Y")
-    end_date = rolling_ar.index.max().strftime("%m/%d/%Y")
-    subtitle = f"Rolling {window}-Period Active Return | Benchmark: {benchmark_name} | Time Period: {start_date} to {end_date}"
+    subtitle = f"Rolling {window}-Period Active Return | Benchmark: {benchmark_name} | Time Period: {_time_period(rolling_ar.index)}"
 
     ax.text(0, 1.02, subtitle, transform=ax.transAxes, fontsize=10, color=text_color)
 
@@ -1684,9 +1715,7 @@ def plot_rolling_return(returns: Union[pd.Series, pd.DataFrame],
         loc="left", fontweight="bold", fontsize=16, pad=25,
     )
 
-    start_date = rolling_ret.index.min().strftime("%m/%d/%Y")
-    end_date = rolling_ret.index.max().strftime("%m/%d/%Y")
-    subtitle = f"Rolling {window}-Period Annualized Return | Time Period: {start_date} to {end_date}"
+    subtitle = f"Rolling {window}-Period Annualized Return | Time Period: {_time_period(rolling_ret.index)}"
 
     ax.text(0, 1.02, subtitle, transform=ax.transAxes, fontsize=10, color=text_color)
 
@@ -1826,7 +1855,7 @@ def plot_compare_drawdowns(drawdown_dict: dict, figsize: tuple = None,
                     fontweight="bold",
                 )
 
-        ax.set_ylim(0, depths.max() * 1.15)
+        ax.set_ylim(0, depths.max() * 1.15 if depths.max() > 0 else 1)
         ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1, decimals=0))
         ax.set_title(f"{peak_date}  →  {trough_date}", fontsize=fontsize)
         ax.tick_params(axis="x", labelsize=fontsize - 1, rotation=45)

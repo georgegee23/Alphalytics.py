@@ -98,9 +98,12 @@ def bull_bear_beta(returns: pd.DataFrame, benchmark: pd.Series) -> pd.DataFrame:
 
 
 @_checks_dates
-def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_year: int = None) -> pd.DataFrame:
+def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_year: int = None,
+               rfr: float = 0.0) -> pd.DataFrame:
     """
     Calculates CAPM Beta and Annualized Alpha for multiple strategies simultaneously.
+
+        Periodic Alpha = mean(r - rfr) - Beta * mean(b - rfr)
 
     Args:
         returns (pd.DataFrame): Periodic returns of the strategies.
@@ -108,6 +111,8 @@ def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_y
                                          Defaults to an equal-weight average of all strategies.
         periods_per_year (int, optional): Periods per year (e.g., 252 for daily, 12 for monthly).
                                 Inferred from the returns' index when None.
+        rfr (float): Risk-free rate per period. Defaults to 0.0, which credits (1 - Beta) * rfr
+                                to alpha: a fund half in cash looks skilled when cash pays well.
 
     Benchmark alignment follows the same contract as beta(): returns and
     benchmark must share the same index. Annualized Alpha uses the linear
@@ -159,7 +164,7 @@ def capm_table(returns: pd.DataFrame, benchmark: pd.Series = None, periods_per_y
 
     # Calculate Periodic Alpha, then Annualize it
     # Annualized Alpha = Periodic Alpha * Periods per Year
-    periodic_alphas = aligned_returns.mean() - (betas * aligned_bench.mean())
+    periodic_alphas = (aligned_returns.mean() - rfr) - betas * (aligned_bench.mean() - rfr)
     annualized_alphas = periodic_alphas * periods_per_year
 
     # 4. Format Output
@@ -282,6 +287,8 @@ def information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Ser
     periods_per_year: int = None) -> Union[float, pd.Series]:
     """
     Computes the annualized Information Ratio (Active Return / Tracking Error).
+
+    NaN when the tracking error is zero: the excess return never varies.
     """
     if isinstance(returns, pd.DataFrame):
         return returns.apply(lambda col: information_ratio(col, benchmark, periods_per_year))
@@ -290,8 +297,8 @@ def information_ratio(returns: Union[pd.Series, pd.DataFrame], benchmark: pd.Ser
     ann_active_return = active_return(returns, benchmark, periods_per_year)
     ann_active_risk = tracking_error(returns, benchmark, periods_per_year)
 
-    # Catch division by zero if the strategy perfectly mimics the benchmark
-    if pd.isna(ann_active_risk) or ann_active_risk == 0:
+    # A constant excess return leaves a tracking error of rounding size, not exactly 0
+    if pd.isna(ann_active_risk) or np.isclose(ann_active_risk, 0, atol=1e-12):
         return np.nan
 
     return float(ann_active_return / ann_active_risk)

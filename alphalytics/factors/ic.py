@@ -10,8 +10,7 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from scipy.stats import binomtest, kurtosis, skew, wilcoxon
-from scipy.stats import t as student_t
+from scipy.stats import binomtest, kurtosis, skew, ttest_1samp, wilcoxon
 
 from ._checks import _cells_by_group, _check_positive_int, _check_same_shape, _group_frame
 from .forward import forward_returns
@@ -36,10 +35,12 @@ def _check_alternative(alternative: str) -> None:
 
 
 def _pearson_by_row(x: pd.DataFrame, y: pd.DataFrame) -> pd.Series:
-    """Pearson correlation of x and y on each row; both have the same missing cells.
+    """Pearson correlation of x and y on each row, over the cells where both have a value.
 
-    NaN on a row with fewer than two values or with a constant x or y.
+    NaN on a row with fewer than two such cells or with a constant x or y.
     """
+    both = x.notna() & y.notna()
+    x, y = x.where(both), y.where(both)
     x_dev = x.sub(x.mean(axis=1), axis=0)
     y_dev = y.sub(y.mean(axis=1), axis=0)
     num = (x_dev * y_dev).sum(axis=1)
@@ -74,6 +75,8 @@ def _within_groups(values: pd.DataFrame, groups: pd.DataFrame, method: str) -> p
 def _cross_sectional_ic(factor: pd.DataFrame, forward: pd.DataFrame, method: str, groups) -> pd.Series:
     """Correlation across assets on each date, over the assets with both values (and a group)."""
     if groups is None:
+        if method == "pearson":
+            return _pearson_by_row(factor, forward)
         return factor.corrwith(forward, axis=1, method=method)
     if method == "kendall":
         raise ValueError("groups works with the spearman and pearson methods")
@@ -138,53 +141,18 @@ def time_series_ic(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1
 
     Returns:
         IC by asset, named "IC". NaN for an asset with fewer than two dates
-        that have both values.
+        that have both values, or whose factor or forward return is constant
+        over those dates.
     """
     _check_inputs(factor, returns, method)
     _check_positive_int(periods, "periods")
-    ic = factor.corrwith(forward_returns(returns, periods), axis=0, method=method)
+    forward = forward_returns(returns, periods)
+    if method == "pearson":
+        ic = _pearson_by_row(factor.T, forward.T)
+    else:
+        ic = factor.corrwith(forward, axis=0, method=method)
     ic.name = "IC"
     return ic
-
-
-def _overlap_t_pvalue(ic: pd.Series, overlap: int, alternative: str) -> float:
-    """t-test of mean IC = 0 for ICs whose forward returns span ``overlap`` periods.
-
-    ``ic`` has one entry per date, NaN where there is no IC. ICs up to
-    ``overlap - 1`` dates apart share periods of returns, so their
-    autocovariances run to lag ``overlap - 1`` and stop there. Lags count
-    dates, not ICs: a date without an IC is a gap, so it does not make two
-    ICs look closer than they are; a pair with a missing side adds nothing.
-
-    The long-run variance adds those autocovariances in full
-    (Hansen-Hodrick): for ICs of independent periods it estimates the true
-    variance, which Newey-West's declining weights understate (by about a
-    third at 26 periods). Sampling noise can make that sum zero or
-    negative; Newey-West over the same lags, which cannot be negative, is
-    used then.
-
-    With ``overlap=1`` both are the ordinary one-sample t-test on the ICs
-    there are: the variance uses the ``n - 1`` divisor, and the test has
-    ``n - 1`` degrees of freedom.
-    """
-    x = ic.to_numpy(dtype=float)
-    valid = ~np.isnan(x)
-    n = int(valid.sum())
-    dates = len(x)
-    e = np.where(valid, x - x[valid].mean(), 0.0)
-    lags = np.arange(1, min(overlap - 1, dates - 1) + 1)
-    autocov = np.array([e[k:] @ e[:dates - k] for k in lags])
-    long_run = (e @ e + 2 * autocov.sum()) / (n - 1)
-    if long_run <= 0:
-        long_run = (e @ e + 2 * (1 - lags / overlap) @ autocov) / (n - 1)
-    if long_run <= 0:
-        return np.nan
-    t_stat = x[valid].mean() / np.sqrt(long_run / n)
-    if alternative == "greater":
-        return float(student_t.sf(t_stat, n - 1))
-    if alternative == "less":
-        return float(student_t.cdf(t_stat, n - 1))
-    return float(2 * student_t.sf(abs(t_stat), n - 1))
 
 
 def _spaced(positions: np.ndarray, gap: int) -> np.ndarray:
@@ -203,10 +171,14 @@ def _ic_stats(ic_by_date: pd.Series, alternative: str, overlap: int = 1) -> dict
     ``ic_by_date`` has one entry per date, NaN where there is no IC, so
     that distances between ICs are counted in dates. ``overlap`` is the
     number of periods each IC's forward return spans: ICs fewer than
-    ``overlap`` dates apart share returns, so the t-test uses
-    autocovariances up to lag ``overlap - 1`` (`_overlap_t_pvalue`), and
-    the rank tests use ICs at least ``overlap`` dates apart, taken in order
-    from the first, which share none.
+    ``overlap`` dates apart share returns, so the tests use only ICs at
+    least that far apart, taken in order from the first, which share none.
+
+    Correcting the variance of all the ICs for their overlap instead
+    (Hansen-Hodrick, Newey-West) keeps more data but rejects far too often
+    once the horizon is more than a few percent of the sample: on a factor
+    with no edge, a 5% test rejected 16% of the time at 12 periods on 120
+    dates, and 53% at 24 periods on 60.
     """
     valid = ic_by_date.notna().to_numpy()
     ic = ic_by_date[valid]
@@ -217,7 +189,7 @@ def _ic_stats(ic_by_date: pd.Series, alternative: str, overlap: int = 1) -> dict
     sample = ic.iloc[_spaced(np.flatnonzero(valid), overlap)]
     positive = int((sample > 0).sum())
 
-    if n < 2:
+    if len(sample) < 2:
         t_pval = wilcoxon_pval = np.nan
     elif not spread:
         # A constant IC has an infinite t-statistic, which SciPy reports
@@ -227,9 +199,12 @@ def _ic_stats(ic_by_date: pd.Series, alternative: str, overlap: int = 1) -> dict
                    or (alternative == "two-sided" and mean != 0))
         t_pval = wilcoxon_pval = 0.0 if rejects else 1.0
     else:
-        t_pval = _overlap_t_pvalue(ic_by_date, overlap, alternative)
+        # The ICs vary; if the few the tests use happen to be equal, they
+        # say nothing about how much, and the t-test is undefined.
+        t_pval = (float(ttest_1samp(sample, 0, alternative=alternative).pvalue)
+                  if not np.isclose(sample.std(), 0, atol=1e-12) else np.nan)
         wilcoxon_pval = (float(wilcoxon(sample, alternative=alternative, zero_method="wilcox").pvalue)
-                         if len(sample) > 1 and sample.ne(0).any() else np.nan)
+                         if sample.ne(0).any() else np.nan)
 
     return {
         "Mean": mean,
@@ -263,15 +238,16 @@ def ic_summary(factor: pd.DataFrame, returns: pd.DataFrame, periods: int = 1,
     - Observations: dates with an IC.
 
     For ``periods > 1`` the forward returns of consecutive dates overlap by
-    ``periods - 1`` rows, so neighbouring ICs are correlated and ordinary
-    tests overstate significance. The t-test then uses a Hansen-Hodrick
-    variance, which adds the ICs' autocovariances up to lag
-    ``periods - 1`` in full (Newey-West over the same lags when that sum
-    is not positive), and the Wilcoxon and sign tests use ICs at least
-    ``periods`` dates apart, taken in order from the first, which share no
-    returns. Distances count dates, so a date without an IC leaves a gap
-    rather than bringing its neighbours closer. The descriptive columns
-    use every IC. For ``periods=1`` all three are the ordinary tests.
+    ``periods - 1`` rows, so neighbouring ICs are correlated and tests on
+    all of them overstate significance. The three tests then use only ICs
+    at least ``periods`` dates apart, taken in order from the first, which
+    share no returns. Distances count dates, so a date without an IC leaves
+    a gap rather than bringing its neighbours closer. The descriptive
+    columns use every IC. For ``periods=1`` the tests use every IC too.
+
+    About one IC in ``periods`` is left for the tests, so at long horizons
+    only a strong factor is significant, and the t-test and Wilcoxon
+    p-values are NaN when fewer than two are left.
 
     Args:
         factor: Factor values known at each date, dates x assets.
@@ -328,9 +304,9 @@ def ic_decay(factor: pd.DataFrame, returns: pd.DataFrame, max_periods: int = 24,
 
     Returns:
         The `ic_summary` columns, one row per horizon ("Periods"). A horizon
-        with no IC has NaN statistics and 0 observations. Cumulative rows
-        use the overlap-robust tests of `ic_summary`; single-period returns
-        do not overlap, so marginal rows use the ordinary tests.
+        with no IC has NaN statistics and 0 observations. The tests of a
+        cumulative row use non-overlapping ICs (see `ic_summary`);
+        single-period returns do not overlap, so marginal rows use every IC.
     """
     _check_inputs(factor, returns, method)
     _check_positive_int(max_periods, "max_periods")

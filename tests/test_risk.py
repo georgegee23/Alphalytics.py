@@ -183,6 +183,16 @@ class TestAverageDrawdown:
         assert (result == 0).all()
 
 
+class TestNoReturns:
+    @pytest.mark.parametrize("average", [average_drawdown, average_drawdown_duration])
+    def test_a_column_without_returns_is_nan(self, average, returns_df, positive_only_returns):
+        frame = pd.concat([returns_df, positive_only_returns], axis=1).assign(Empty=np.nan)
+        result = average(frame)
+        assert result.isna().tolist() == [False, False, False, True]
+        assert result["AlwaysUp"] == 0 and result["StratA"] == average(frame["StratA"])
+        assert np.isnan(average(frame["Empty"])) and average(frame["AlwaysUp"]) == 0
+
+
 class TestAverageDrawdownDuration:
     def test_basic(self, returns_df):
         result = average_drawdown_duration(returns_df)

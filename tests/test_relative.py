@@ -69,6 +69,17 @@ class TestRollingActiveReturn:
         assert idx[3] not in result.index or pd.isna(result.loc[idx[3]])
 
 
+class TestRollingActiveReturnTotalLoss:
+    def test_geometric_window_with_a_total_loss(self, benchmark_series):
+        fund = benchmark_series.copy()
+        fund.iloc[20] = -1.0
+        result = rolling_active_return(fund, benchmark_series, window=12, periods_per_year=12, method="geometric")
+        bench_year = (1 + benchmark_series.iloc[10:22]).prod() - 1
+        assert result.iloc[10] == pytest.approx(-1.0 - bench_year)   # the window that ends on row 21
+        assert result.notna().all() and len(result) == 25
+        assert result.iloc[21:].to_numpy() == pytest.approx(0, abs=1e-12)
+
+
 class TestRollingHitRate:
     def test_internal_gap_is_not_a_miss(self):
         idx = pd.date_range("2020-01-31", periods=6, freq="ME")
@@ -127,6 +138,24 @@ class TestInformationRatio:
     def test_identical_returns_nan(self, benchmark_series):
         result = information_ratio(benchmark_series, benchmark_series)
         assert np.isnan(result), "Zero TE → NaN IR"
+
+
+class TestConstantExcessReturn:
+    """A share class that differs only by its fee has no tracking error, so no information ratio."""
+
+    def test_information_ratio_is_nan(self, benchmark_series):
+        assert np.isnan(information_ratio(benchmark_series + 0.0002, benchmark_series))
+
+    def test_rolling_is_nan_only_while_constant(self, returns_df, benchmark_series):
+        assert rolling_information_ratio(benchmark_series + 0.0002, benchmark_series, window=12).empty
+        # The first 18 months vary, the last 18 do not.
+        fund = returns_df["StratA"].where(np.arange(36) < 18, benchmark_series + 0.0002)
+        result = rolling_information_ratio(fund, benchmark_series, window=12).reindex(benchmark_series.index)
+        assert result.iloc[11:28].notna().all() and result.iloc[29:].isna().all()
+        for end in (11, 20, 28):
+            rows = slice(end - 11, end + 1)
+            assert result.iloc[end] == pytest.approx(
+                information_ratio(fund.iloc[rows], benchmark_series.iloc[rows], periods_per_year=12))
 
 
 class TestRollingIR:

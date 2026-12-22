@@ -43,10 +43,11 @@ def performance_table(returns: pd.DataFrame, periods_per_year: int | float | Non
     - ``"calendar"``: every window is an exact calendar span ending on the
       last date (see `annualized_return`), and SI is annualized over elapsed days
       (see `annualized_return_common_inception`). A window whose start the data do not
-      reach is NaN. Nothing is inferred from the index, so daily data with
-      any number of sessions per year, and irregular dates, are handled.
+      reach is NaN. No window depends on the frequency of the index, so
+      daily data with any number of sessions per year, and irregular dates,
+      are handled.
 
-    YTD is the calendar year in both methods.
+    YTD is the calendar year in both methods (see `ytd_return`).
 
     Args:
         returns: Periodic returns of the strategies.
@@ -86,7 +87,7 @@ def performance_table(returns: pd.DataFrame, periods_per_year: int | float | Non
     m3 = trailing_return(returns, m3_n)
     m3.name = "3M"
 
-    ytd = ytd_return(returns)
+    ytd = ytd_return(returns, periods_per_year)
     yr1 = annualized_return(returns, years=1, periods_per_year=periods_per_year)
     yr3 = annualized_return(returns, years=3, periods_per_year=periods_per_year)
     yr5 = annualized_return(returns, years=5, periods_per_year=periods_per_year)
@@ -342,7 +343,7 @@ def distribution_table(returns: pd.DataFrame | pd.Series,
             "N Obs": int(strat.dropna().shape[0]),
             "N Left Tail": tail_count(strat, tail="left", quantile=tail_quantile),
             "N Right Tail": tail_count(strat, tail="right", quantile=tail_quantile),
-            f"CVaR {alpha_main:.0%}": cvar(strat, alpha=alpha_main),
+            f"CVaR {alpha_main * 100:g}%": cvar(strat, alpha=alpha_main),
         }
         if not np.isclose(alpha_main, 0.99):
             row["CVaR 99%"] = cvar(strat, alpha=0.99)
